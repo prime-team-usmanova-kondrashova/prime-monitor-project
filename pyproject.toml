@@ -10,12 +10,14 @@ dependencies = [
     "pandas>=3.0",
     "psycopg[binary]>=3.2",
     "python-dotenv>=1.0",
+    "requests>=2.34.2",
     "sqlalchemy>=2.0",
 ]
 
 [dependency-groups]
 dev = [
     "nbstripout>=0.8",
+    "pytest>=9.2.0",
 ]
 
 [build-system]
