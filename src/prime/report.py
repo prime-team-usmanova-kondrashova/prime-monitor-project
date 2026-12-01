@@ -1,10 +1,17 @@
 
 """Формирование ежедневного отчета ПРАЙМ"""
 
+import logging
 from datetime import date, timedelta
 
 from prime import data, metrics, external
 from prime.config import load_settings
+
+log = logging.getLogger(__name__)
+
+
+class NoDataError(Exception):
+    """За нужный день в базе нет данных"""
 
 
 def build_day(report_date: date) -> dict:
@@ -19,7 +26,7 @@ def build_day(report_date: date) -> dict:
     last_day = data.last_data_day(settings, report_date)
 
     if last_day is None or last_day < day:
-        raise ValueError(f"Нет данных за {day}")
+        raise NoDataError(f"Нет данных за {day}")
 
     #загрузили данные
     payments = data.load_payments(settings, start, day)
@@ -34,7 +41,7 @@ def build_day(report_date: date) -> dict:
     holiday = external.holiday(day, settings)
 
     #собираем показатели
-    return {
+    row = {
         "report_date": report_date.isoformat(),
         "day": day.isoformat(),
         "revenue_day": metrics.revenue(payments, day, day),
@@ -50,7 +57,13 @@ def build_day(report_date: date) -> dict:
             subscriptions, start, day),
         "USD": rates.get("USD") if rates else None,
         "EUR": rates.get("EUR") if rates else None,
-        "holiday": holiday}
+        "holiday": holiday or None,
+        "holidays_ok": holiday is not False}
+
+    #записываем рассчитанные показатели в журнал
+    log.info("Рассчитаны показатели за %s: %s", day, row)
+
+    return row
 
 
 def format_report(row: dict) -> str:
@@ -62,12 +75,17 @@ def format_report(row: dict) -> str:
     def percent(value):
         return f"{value:.2%}" if value is not None else "Нет данных"
 
-    holiday = row["holiday"]
-
-    if holiday is False:
+    #проверяем доступность источника праздников
+    if not row["holidays_ok"]:
         holiday = "Источник недоступен"
-    elif holiday is None:
-        holiday = "Нет праздника"
+    else:
+        holiday = row["holiday"] or "Нет праздника"
+
+    #проверяем доступность внешних данных
+    external_failed = (
+        row["USD"] is None
+        or row["EUR"] is None
+        or not row["holidays_ok"])
 
     return "\n".join([
         f"ПРАЙМ — отчёт на {row['report_date']}",
@@ -83,5 +101,17 @@ def format_report(row: dict) -> str:
         "",
         f"Курс USD: {money(row['USD'])}",
         f"Курс EUR: {money(row['EUR'])}",
-        f"Праздник: {holiday}"])
+        f"Праздник: {holiday}",
+        *(["⚠ Внешние данные получить не удалось"] if external_failed else [])])
+
+
+
+
+
+
+
+
+
+
+
 
