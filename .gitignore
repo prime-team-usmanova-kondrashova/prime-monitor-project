@@ -46,3 +46,8 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+# Результаты мониторинга и служебные файлы
+out/
+state/
+logs/
+.pytest_cache/
