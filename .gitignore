@@ -50,3 +50,4 @@ Thumbs.db
 out/
 state/
 logs/
+.pytest_cache/
