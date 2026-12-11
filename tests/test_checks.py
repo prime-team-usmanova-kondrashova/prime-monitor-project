@@ -4,7 +4,8 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from prime import checks
+from prime import checks, config
+
 
 DAY = date(2026, 8, 23)
 
@@ -96,3 +97,14 @@ def test_run_checks_adds_optional_checks():
                                duplicates=0, check_duplicates=True)
     assert [r["name"] for r in results][-2:] == ["no_duplicate_payments", "payment_volume"]
     assert checks.all_passed(results)
+
+
+def test_thresholds_come_from_env(monkeypatch):
+    # 6 % неуспешных: проходит при пороге по умолчанию 8 %, но не при 5 %
+    pays = payments(["2026-08-23 09:00"] * 50, ["failed"] * 3 + ["success"] * 47, [299.0] * 50)
+    subs = pd.DataFrame({"started_at": ts("2026-08-01"), "ended_at": ts(None)})
+
+    assert checks.all_passed(checks.run_checks(pays, subs, DAY))
+    monkeypatch.setenv("PRIME_MAX_FAILED_SHARE", "0.05")
+    assert config.load_settings().max_failed_share == 0.05
+    assert not checks.all_passed(checks.run_checks(pays, subs, DAY))
