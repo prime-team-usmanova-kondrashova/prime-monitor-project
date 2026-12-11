@@ -13,7 +13,7 @@ import pandas as pd
 
 def _paid(payments: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
     paid = payments[payments["status"] == "success"]
-    day = paid["paid_at"].dt.date
+    day = paid["paid_at"].dt.date.astype(object)
     return paid[(day >= start) & (day <= end)]
 
 
@@ -38,15 +38,15 @@ def active_subscriptions(subscriptions: pd.DataFrame, day: date) -> int:
 
     Началась не позже day и не закончилась до конца day.
     """
-    started = subscriptions["started_at"].dt.date <= day
+    started = subscriptions["started_at"].dt.date.astype(object) <= day
     ended = subscriptions["ended_at"]
-    still_on = ended.isna() | (ended.dt.date > day)  # NaT сравнивается как False, поэтому isna отдельно
+    still_on = ended.isna() | (ended.dt.date.astype(object) > day)
     return int((started & still_on).sum())
 
 
 def ended_subscriptions(subscriptions: pd.DataFrame, start: date, end: date) -> int:
     """Сколько подписок закончилось с start по end включительно."""
-    day = subscriptions["ended_at"].dt.date
+    day = subscriptions["ended_at"].dt.date.astype(object)
     return int(((day >= start) & (day <= end)).sum())
 
 
