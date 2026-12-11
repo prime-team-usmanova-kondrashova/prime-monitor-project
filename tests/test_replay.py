@@ -4,18 +4,16 @@
 from datetime import date
 from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 
-from prime import replay, report, results
+from prime import replay, report, storage
 
 
 def test_replay_next_day(tmp_path, monkeypatch):
     """Проверяем последовательную обработку дат"""
 
     settings = SimpleNamespace(
-        state_file=tmp_path / "replay.json",
-        out_dir=tmp_path,
+        storage_file=tmp_path / "prime.sqlite",
         replay_start=date(2026, 8, 20))
 
     monkeypatch.setattr(replay, "load_settings", lambda: settings)
@@ -30,15 +28,14 @@ def test_replay_next_day(tmp_path, monkeypatch):
 
     assert first["report_date"] == "2026-08-20"
     assert second["report_date"] == "2026-08-21"
-    assert results.last_done(settings.state_file) == date(2026, 8, 21)
+    assert storage.last_done(settings.storage_file) == date(2026, 8, 21)
 
 
 def test_replay_after_failure(tmp_path, monkeypatch):
     """Проверяем восстановление после сбоя"""
 
     settings = SimpleNamespace(
-        state_file=tmp_path / "replay.json",
-        out_dir=tmp_path,
+        storage_file=tmp_path / "prime.sqlite",
         replay_start=date(2026, 8, 20))
 
     monkeypatch.setattr(replay, "load_settings", lambda: settings)
@@ -53,25 +50,24 @@ def test_replay_after_failure(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         replay.run_replay(fail=True)
 
-    assert results.last_done(settings.state_file) == date(2026, 8, 20)
+    assert storage.last_done(settings.storage_file) == date(2026, 8, 20)
 
     row = replay.run_replay()
 
     assert row["report_date"] == "2026-08-21"
 
-    table = pd.read_csv(tmp_path / "daily.csv")
+    table = storage.load_daily(settings.storage_file)
 
     assert len(table) == 2
     assert table["report_date"].is_unique
-    assert results.last_done(settings.state_file) == date(2026, 8, 21)
+    assert storage.last_done(settings.storage_file) == date(2026, 8, 21)
 
 
 def test_replay_no_data(tmp_path, monkeypatch):
     """Проверяем сохранение даты при отсутствии данных"""
 
     settings = SimpleNamespace(
-        state_file=tmp_path / "replay.json",
-        out_dir=tmp_path,
+        storage_file=tmp_path / "prime.sqlite",
         replay_start=date(2026, 8, 20))
 
     monkeypatch.setattr(replay, "load_settings", lambda: settings)
@@ -84,6 +80,5 @@ def test_replay_no_data(tmp_path, monkeypatch):
     with pytest.raises(report.NoDataError):
         replay.run_replay()
 
-    assert results.last_done(settings.state_file) is None
-    assert not (tmp_path / "daily.csv").exists()
-
+    assert storage.last_done(settings.storage_file) is None
+    assert storage.load_daily(settings.storage_file).empty
