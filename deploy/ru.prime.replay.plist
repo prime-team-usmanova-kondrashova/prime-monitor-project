@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Запуск prime replay по расписанию через launchd (macOS).
+  __PROJECT_DIR__ и __UV__ заменяются на свои пути при установке:
+  инструкция — в README, раздел «Запуск по расписанию».
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ru.prime.replay</string>
+
+    <!-- что запускать: абсолютный путь к uv, у launchd свой короткий PATH -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>__UV__</string>
+        <string>run</string>
+        <string>prime</string>
+        <string>replay</string>
+    </array>
+
+    <!-- из какой папки: отсюда берутся .env и data/prime.sqlite -->
+    <key>WorkingDirectory</key>
+    <string>__PROJECT_DIR__</string>
+
+    <!-- как часто, в секундах: 60 — раз в минуту для демонстрации,
+         86400 — раз в сутки для «настоящей» работы -->
+    <key>StartInterval</key>
+    <integer>60</integer>
+
+    <!-- куда писать то, что команда выводит в консоль -->
+    <key>StandardOutPath</key>
+    <string>__PROJECT_DIR__/logs/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__PROJECT_DIR__/logs/launchd.err.log</string>
+</dict>
+</plist>
