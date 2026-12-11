@@ -30,7 +30,12 @@ def run_replay(fail: bool = False) -> dict:
 
     #сохраняем строку и отметку о дне одной транзакцией:
     #при сбое (в том числе учебном) не запишется ни то, ни другое
-    storage.save_day(settings.storage_file, row, mark_done=True, fail=fail)
+    storage.save_day(
+        settings.storage_file,
+        row,
+        mark_done=True,
+        fail=fail,
+        checks=row.get("checks"), )
     log.info("Дата %s сохранена и отмечена как обработанная", report_date)
 
     return row

@@ -6,6 +6,7 @@ import pytest
 
 from prime import backfill, config, external, report, storage
 
+
 def row(report_date: str, revenue: float = 100.0) -> dict:
     return {"report_date": report_date, "revenue_day": revenue}
 
@@ -53,6 +54,30 @@ def test_backfill_skips_days_without_data_and_keeps_replay(tmp_path, monkeypatch
     assert result["no_data"] == [date(2026, 8, 31), date(2026, 9, 1)]
     assert len(storage.load_daily(db)) == 2
     assert storage.last_done(db) is None  # backfill не трогает учебное время
+
+
+CHECKS = [
+    {"name": "payments_exist", "ok": True, "value": 297, "threshold": "> 0",
+     "message": "Платежей за 2026-08-23: 297"},
+    {"name": "failed_share", "ok": False, "value": 0.12, "threshold": 0.08,
+     "message": "Доля неуспешных платежей 12.0% выше нормы 8%"},
+]
+
+
+def test_checks_saved_with_day_and_replaced_on_rerun(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    storage.save_day(db, row("2026-08-24"), checks=CHECKS)
+    storage.save_day(db, row("2026-08-24"), checks=CHECKS[:1])  # пересчёт: осталась одна
+    table = storage.load_checks(db)
+    assert list(table["name"]) == ["payments_exist"]
+    assert table.loc[0, "value"] == 297 and bool(table.loc[0, "ok"])
+
+
+def test_failure_mid_day_leaves_no_checks(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    with pytest.raises(RuntimeError):
+        storage.save_day(db, row("2026-08-25"), checks=CHECKS, fail=True)
+    assert storage.load_checks(db).empty
 
 
 def test_backfill_with_only_open_subscriptions(tmp_path, monkeypatch):
