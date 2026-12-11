@@ -4,7 +4,7 @@
 import logging
 from datetime import timedelta
 
-from prime import report, results
+from prime import report, storage
 from prime.config import load_settings
 
 log = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ def run_replay(fail: bool = False) -> dict:
     settings = load_settings()
 
     #получаем предыдущую дату
-    previous = results.last_done(settings.state_file)
+    previous = storage.last_done(settings.storage_file)
 
     #определяем следующую дату
     if previous is None:
@@ -27,17 +27,10 @@ def run_replay(fail: bool = False) -> dict:
     #формируем отчет
     row = report.build_day(report_date)
 
-    #сохраняем результаты
-    results.save_day(settings.out_dir / "daily.csv", row)
-    log.info("Результаты за %s сохранены", report_date)
 
-    #имитируем сбой
-    if fail:
-        raise RuntimeError("Учебный сбой")
-
-    #запоминаем обработанную дату
-    results.mark_done(settings.state_file, report_date)
-    log.info("Дата %s успешно обработана", report_date)
+    #сохраняем строку и отметку о дне одной транзакцией:
+    #при сбое (в том числе учебном) не запишется ни то, ни другое
+    storage.save_day(settings.storage_file, row, mark_done=True, fail=fail)
+    log.info("Дата %s сохранена и отмечена как обработанная", report_date)
 
     return row
-
