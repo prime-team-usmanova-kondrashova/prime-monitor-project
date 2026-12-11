@@ -4,7 +4,7 @@
 import logging
 from datetime import date, timedelta
 
-from prime import data, metrics, external
+from prime import checks, data, external, metrics
 from prime.config import load_settings
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,7 @@ def build_day(report_date: date) -> dict:
         settings,
         start - timedelta(days=1),
         report_date)
+    quality_checks = checks.run_checks(payments, subscriptions, day)
 
     #получили внешние данные
     rates = external.cbr_rates(day, settings)
@@ -58,7 +59,10 @@ def build_day(report_date: date) -> dict:
         "USD": rates.get("USD") if rates else None,
         "EUR": rates.get("EUR") if rates else None,
         "holiday": holiday or None,
-        "holidays_ok": holiday is not False}
+        "holidays_ok": holiday is not False,
+        "quality_ok": checks.all_passed(quality_checks),
+        "checks": quality_checks,
+    }
 
     #записываем рассчитанные показатели в журнал
     log.info("Рассчитаны показатели за %s: %s", day, row)
@@ -87,9 +91,17 @@ def format_report(row: dict) -> str:
         or row["EUR"] is None
         or not row["holidays_ok"])
 
+    quality_messages = [
+        f"Проверка качества: {check['message']}"
+        for check in row.get("checks", [])
+        if not check["ok"]
+    ]
+
     return "\n".join([
         f"ПРАЙМ — отчёт на {row['report_date']}",
         f"Данные за {row['day']}, UTC",
+        *(["Качество данных: показатели требуют проверки", *quality_messages]
+          if quality_messages else []),
         "",
         f"Выручка за день: {money(row['revenue_day'])}",
         f"Выручка за 7 дней: {money(row['revenue_7d'])}",
@@ -103,15 +115,3 @@ def format_report(row: dict) -> str:
         f"Курс EUR: {money(row['EUR'])}",
         f"Праздник: {holiday}",
         *(["⚠ Внешние данные получить не удалось"] if external_failed else [])])
-
-
-
-
-
-
-
-
-
-
-
-
