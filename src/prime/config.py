@@ -43,8 +43,6 @@ class Settings:
     source: str  # "db" — учебная база ПРАЙМ, "csv" — снимок в data_dir
     data_dir: Path
     log_file: Path
-    out_dir: Path
-    state_file: Path
     storage_file: Path  # SQLite с результатами и отметкой replay    
     replay_start: date
     http_timeout: float
@@ -60,8 +58,6 @@ def load_settings() -> Settings:
         # ROOT / "data" — относительный путь от корня проекта; абсолютный путь в .env его заменит
         data_dir=ROOT / os.getenv("PRIME_DATA_DIR", "data"),
         log_file=ROOT / "logs" / "prime.log",
-        out_dir=ROOT / "out",
-        state_file=ROOT / "state" / "replay.json",
         storage_file=ROOT / "data" / "prime.sqlite",        
         replay_start=date.fromisoformat(os.getenv("PRIME_REPLAY_START", "2026-08-20")),
         http_timeout=float(os.getenv("PRIME_HTTP_TIMEOUT", "10")),
