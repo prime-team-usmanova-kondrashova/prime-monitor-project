@@ -36,6 +36,24 @@ def get_engine() -> Engine:
     return create_engine(dsn)
 
 
+# --- Пороги проверок качества ----------------------------------------------------
+# Значения по умолчанию; любое можно переопределить в .env (имена — в .env.example).
+
+# Доля неуспешных платежей, выше которой выгрузка подозрительна.
+# На учебной базе обычная доля около 4,5 %: март 2025 — 4,0–5,4 %,
+# август 2026 — 4,0–4,9 %. Порог в полтора раза выше самого высокого
+# обычного дня: колебания тревог не дают, технический сбой ловится.
+DEFAULT_MAX_FAILED_SHARE = 0.08
+
+# Платежей за день должно быть не меньше этой доли от медианы того же дня
+# недели за DEFAULT_QUALITY_WEEKS прошлых недель; иначе выгрузка неполная.
+# На учебной базе (янв 2025 – авг 2026) обычные дни дают 1,01–1,03 от медианы,
+# реальная просадка бизнеса в конце августа 2026 — 0,86, неполная выгрузка
+# 30.08.2026 — 0,44, дни без данных 14–15.04.2026 — 0. Порог 0,7 отделяет
+# сбой выгрузки от настоящего падения, которое ловят правила аномалий.
+DEFAULT_MIN_VOLUME_RATIO = 0.7
+DEFAULT_QUALITY_WEEKS = 4
+
 @dataclass(frozen=True)
 class Settings:
     """Настройки мониторинга. Всё, что отличается от машины к машине, — в .env."""
@@ -47,6 +65,9 @@ class Settings:
     replay_start: date
     http_timeout: float
     http_retries: int
+    max_failed_share: float   # порог доли неуспешных платежей
+    min_volume_ratio: float   # порог объёма платежей к обычному дню недели
+    quality_weeks: int        # сколько прошлых недель брать для сравнения
     # repr=False: токен не печатается, даже если напечатать настройки целиком
     telegram_token: str = field(repr=False)
 
@@ -62,5 +83,8 @@ def load_settings() -> Settings:
         replay_start=date.fromisoformat(os.getenv("PRIME_REPLAY_START", "2026-08-20")),
         http_timeout=float(os.getenv("PRIME_HTTP_TIMEOUT", "10")),
         http_retries=int(os.getenv("PRIME_HTTP_RETRIES", "3")),
+        max_failed_share=float(os.getenv("PRIME_MAX_FAILED_SHARE", DEFAULT_MAX_FAILED_SHARE)),
+        min_volume_ratio=float(os.getenv("PRIME_MIN_VOLUME_RATIO", DEFAULT_MIN_VOLUME_RATIO)),
+        quality_weeks=int(os.getenv("PRIME_QUALITY_WEEKS", DEFAULT_QUALITY_WEEKS)),
         telegram_token=os.getenv("TELEGRAM_TOKEN", ""),
     )
