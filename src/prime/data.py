@@ -50,6 +50,27 @@ where paid_at < :as_of
 """
 
 
+# Число платежей по дням (UTC). Агрегат в SQL: одна строка на день, а не все платежи.
+SQL_DAILY_PAYMENT_COUNTS = """
+select (paid_at at time zone 'UTC')::date as day,
+       count(*)                           as payments
+from prime.payments
+where paid_at >= :start
+  and paid_at <  :end
+group by 1
+order by 1
+"""
+
+# Сколько платежей за период повторяют уже встреченный payment_id.
+SQL_DUPLICATE_PAYMENTS = """
+select count(*) - count(distinct payment_id) as duplicates
+from prime.payments
+where paid_at >= :start
+  and paid_at <  :end
+"""
+
+
+
 def _midnight_utc(d: date) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
 
@@ -125,3 +146,45 @@ def last_data_day(settings: Settings, as_of: date) -> date | None:
         last = paid.max().date() if len(paid) else None
     log.info("Последний день с платежами до %s: %s", as_of, last)
     return last
+
+
+# --- функции для проверок качества -------------------------------------------
+
+def daily_payment_counts(settings: Settings, start: date, end: date) -> pd.DataFrame:
+    """Число платежей по дням с start по end включительно: day, payments.
+
+    Дни без платежей в результат не попадают — их отсутствие и ловит проверка.
+    """
+    if settings.source == "db":
+        table = _query(SQL_DAILY_PAYMENT_COUNTS, {"start": _midnight_utc(start),
+                                                  "end": _midnight_utc(end + timedelta(days=1))})
+        table["day"] = pd.to_datetime(table["day"]).dt.date
+        table["payments"] = table["payments"].astype(int)
+    else:
+        paid = load_payments(settings, start, end)["paid_at"]
+        table = (paid.dt.floor("D").dt.date.astype(object)
+                 .value_counts().sort_index()
+                 .rename_axis("day").reset_index(name="payments"))
+    log.info("Число платежей по дням %s..%s: %d дн.", start, end, len(table))
+    return table
+
+
+def count_duplicate_payments(settings: Settings, day: date) -> int | None:
+    """Сколько платежей за день повторяют уже встреченный payment_id.
+
+    None — проверить нельзя: в снимке CSV нет колонки payment_id.
+    Одинаковые время, статус и сумма — ещё не дубль: у разных клиентов
+    они могут совпасть, поэтому без идентификатора не гадаем.
+    """
+    start, end = _midnight_utc(day), _midnight_utc(day + timedelta(days=1))
+    if settings.source == "db":
+        duplicates = int(_query(SQL_DUPLICATE_PAYMENTS, {"start": start, "end": end}).iloc[0, 0])
+    else:
+        table = _read_csv(settings, "payments.csv", ["paid_at"])
+        if "payment_id" not in table.columns:
+            log.info("Дубли платежей за %s не проверены: в снимке нет payment_id", day)
+            return None
+        table = table[(table["paid_at"] >= pd.Timestamp(start)) & (table["paid_at"] < pd.Timestamp(end))]
+        duplicates = int(table["payment_id"].duplicated().sum())
+    log.info("Дублей платежей за %s: %d", day, duplicates)
+    return duplicates

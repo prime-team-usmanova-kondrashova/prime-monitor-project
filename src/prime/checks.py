@@ -24,6 +24,15 @@ import pandas as pd
 # обычного дня: колебания тревог не дают, технический сбой ловится.
 MAX_FAILED_SHARE = 0.08
 
+# платежей за день должно быть не меньше этой доли от медианы того же дня
+# недели за WEEKS_OF_HISTORY прошлых недель; иначе выгрузка неполная.
+# На учебной базе (янв 2025 – авг 2026) обычные дни дают 1,01–1,03 от медианы,
+# реальная просадка бизнеса в конце августа 2026 — 0,86, неполная выгрузка
+# 30.08.2026 — 0,44, дни без данных 14–15.04.2026 — 0. Порог 0,7 отделяет
+# сбой выгрузки от настоящего падения, которое ловят правила аномалий.
+MIN_VOLUME_RATIO = 0.7
+WEEKS_OF_HISTORY = 4
+
 
 # --- Вспомогательные функции ---------------------------------------------------
 
@@ -74,6 +83,40 @@ def check_failed_share(payments: pd.DataFrame, day: date,
         else f"Доля неуспешных платежей {share:.1%} выше нормы {max_share:.0%}")
 
 
+def check_no_duplicate_payments(duplicates: int | None) -> dict:
+    """За день нет повторяющихся платежей. None — проверить нельзя."""
+    if duplicates is None:
+        return _result("no_duplicate_payments", True, None, "0",
+                       "Дубли платежей не проверены: в данных нет payment_id")
+    return _result(
+        "no_duplicate_payments", duplicates == 0, duplicates, "0",
+        "Дублей платежей нет" if duplicates == 0
+        else f"Повторяющихся платежей: {duplicates} — выручка может быть завышена")
+
+
+def check_payment_volume(daily_counts: pd.DataFrame, day: date,
+                         min_ratio: float = MIN_VOLUME_RATIO,
+                         weeks: int = WEEKS_OF_HISTORY) -> dict:
+    """Платежей за день не меньше min_ratio от медианы того же дня недели.
+
+    daily_counts — таблица day, payments (data.daily_payment_counts).
+    Сравниваем вторник со вторниками: у будней и выходных разный уровень.
+    """
+    counts = dict(zip(daily_counts["day"], daily_counts["payments"]))
+    today = int(counts.get(day, 0))
+    history = [counts[d] for d in (day - timedelta(weeks=k) for k in range(1, weeks + 1))
+               if d in counts]
+    if len(history) < 2:
+        return _result("payment_volume", True, today, None,
+                       f"Мало истории для сравнения ({len(history)} нед.), проверка пропущена")
+    typical = float(pd.Series(history).median())
+    ratio = today / typical if typical else 0.0
+    return _result(
+        "payment_volume", ratio >= min_ratio, round(ratio, 3), min_ratio,
+        f"Платежей {today}, обычно в этот день недели {typical:.0f} ({ratio:.0%})" if ratio >= min_ratio
+        else f"Платежей {today} — это {ratio:.0%} от обычных {typical:.0f}: похоже на неполную выгрузку")
+
+
 # --- Подписки ------------------------------------------------------------------
 
 def check_subscription_dates(subscriptions: pd.DataFrame) -> dict:
@@ -88,14 +131,27 @@ def check_subscription_dates(subscriptions: pd.DataFrame) -> dict:
 
 # --- Все проверки --------------------------------------------------------------
 
-def run_checks(payments: pd.DataFrame, subscriptions: pd.DataFrame, day: date) -> list[dict]:
-    """Запустить все проверки за день."""
-    return [
+def run_checks(payments: pd.DataFrame, subscriptions: pd.DataFrame, day: date,
+               daily_counts: pd.DataFrame | None = None,
+               duplicates: int | None = None,
+               check_duplicates: bool = False) -> list[dict]:
+    """Запустить все проверки за день.
+
+    daily_counts — для проверки объёма; без неё она не запускается.
+    check_duplicates=True — добавить проверку дублей (duplicates может быть
+    None, если в данных нет payment_id: тогда проверка помечается пропущенной).
+    """
+    results = [
         check_payments_exist(payments, day),
         check_positive_amounts(payments, day),
         check_failed_share(payments, day),
         check_subscription_dates(subscriptions),
     ]
+    if check_duplicates:
+        results.append(check_no_duplicate_payments(duplicates))
+    if daily_counts is not None:
+        results.append(check_payment_volume(daily_counts, day))
+    return results
 
 
 def all_passed(results: list[dict]) -> bool:

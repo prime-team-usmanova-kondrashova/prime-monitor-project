@@ -1,6 +1,6 @@
 """Проверки качества данных: на игрушечных таблицах."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -57,3 +57,42 @@ def test_all_ended_at_empty_does_not_crash():
     # случай, который нашла София: у всех подписок пустая дата завершения
     subs = pd.DataFrame({"started_at": ts("2026-08-01", "2026-08-02"), "ended_at": ts(None, None)})
     assert checks.check_subscription_dates(subs)["ok"]
+
+
+def counts(today: int, history: list[int]) -> pd.DataFrame:
+    """Число платежей за DAY и за те же дни недели в прошлые недели."""
+    days = [DAY] + [DAY - timedelta(weeks=k) for k in range(1, len(history) + 1)]
+    return pd.DataFrame({"day": days, "payments": [today] + history})
+
+
+def test_normal_volume_passes():
+    result = checks.check_payment_volume(counts(95, [100, 104, 98, 101]), DAY)
+    assert result["ok"]
+
+
+def test_half_volume_is_caught():
+    result = checks.check_payment_volume(counts(40, [100, 104, 98, 101]), DAY)
+    assert not result["ok"] and result["value"] < 0.5
+
+
+def test_too_little_history_is_skipped():
+    result = checks.check_payment_volume(counts(10, [100]), DAY)
+    assert result["ok"] and "пропущена" in result["message"]
+
+
+def test_duplicates_are_caught():
+    assert checks.check_no_duplicate_payments(0)["ok"]
+    assert not checks.check_no_duplicate_payments(3)["ok"]
+
+
+def test_duplicates_without_payment_id_are_skipped():
+    result = checks.check_no_duplicate_payments(None)
+    assert result["ok"] and "не проверены" in result["message"]
+
+
+def test_run_checks_adds_optional_checks():
+    subs = pd.DataFrame({"started_at": ts("2026-08-01"), "ended_at": ts(None)})
+    results = checks.run_checks(GOOD, subs, DAY, counts(4, [4, 5, 4]),
+                               duplicates=0, check_duplicates=True)
+    assert [r["name"] for r in results][-2:] == ["no_duplicate_payments", "payment_volume"]
+    assert checks.all_passed(results)
