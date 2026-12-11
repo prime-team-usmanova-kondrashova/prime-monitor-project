@@ -87,7 +87,7 @@ def load_payments(settings: Settings, start: date, end: date) -> pd.DataFrame:
         table["amount"] = table["amount"].astype(float)  # numeric приходит как Decimal
     else:
         table = _read_csv(settings, "payments.csv", ["paid_at"])
-        day = table["paid_at"].dt.date
+        day = table["paid_at"].dt.date.astype(object)
         table = table[(day >= start) & (day <= end)][["paid_at", "status", "amount"]]
     log.info("Платежей за %s..%s: %d", start, end, len(table))
     return table.reset_index(drop=True)
@@ -105,9 +105,10 @@ def load_subscriptions(settings: Settings, since: date, as_of: date) -> pd.DataF
         table = _to_utc(table, "started_at", "ended_at")
     else:
         table = _read_csv(settings, "subscriptions.csv", ["started_at", "ended_at"])
-        started, ended = table["started_at"].dt.date, table["ended_at"].dt.date
-        table = table[(started < as_of) & (table["ended_at"].isna() | (ended >= since))].copy()
-        table.loc[table["ended_at"].dt.date >= as_of, "ended_at"] = pd.NaT
+        started = table["started_at"].dt.date.astype(object)
+        ended = table["ended_at"].dt.date.astype(object)
+        table = table[(started < as_of) & (ended.isna() | (ended >= since))].copy()
+        table.loc[ended >= as_of, "ended_at"] = pd.NaT
         table = table[["started_at", "ended_at"]]
     log.info("Подписок в окне %s..%s: %d", since, as_of, len(table))
     return table.reset_index(drop=True)
@@ -120,7 +121,7 @@ def last_data_day(settings: Settings, as_of: date) -> date | None:
         last = None if pd.isna(value) else pd.to_datetime(value, utc=True).date()
     else:
         paid = _read_csv(settings, "payments.csv", ["paid_at"])["paid_at"]
-        paid = paid[paid.dt.date < as_of]
+        paid = paid[paid.dt.date.astype(object) < as_of]
         last = paid.max().date() if len(paid) else None
     log.info("Последний день с платежами до %s: %s", as_of, last)
     return last
