@@ -45,6 +45,7 @@ class Settings:
     log_file: Path
     out_dir: Path
     state_file: Path
+    storage_file: Path  # SQLite с результатами и отметкой replay    
     replay_start: date
     http_timeout: float
     http_retries: int
@@ -61,6 +62,7 @@ def load_settings() -> Settings:
         log_file=ROOT / "logs" / "prime.log",
         out_dir=ROOT / "out",
         state_file=ROOT / "state" / "replay.json",
+        storage_file=ROOT / "data" / "prime.sqlite",        
         replay_start=date.fromisoformat(os.getenv("PRIME_REPLAY_START", "2026-08-20")),
         http_timeout=float(os.getenv("PRIME_HTTP_TIMEOUT", "10")),
         http_retries=int(os.getenv("PRIME_HTTP_RETRIES", "3")),
