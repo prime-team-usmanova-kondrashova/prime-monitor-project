@@ -6,6 +6,7 @@ import pytest
 
 from prime import backfill, config, external, report, storage
 
+
 def row(report_date: str, revenue: float = 100.0) -> dict:
     return {"report_date": report_date, "revenue_day": revenue}
 
@@ -54,7 +55,7 @@ def test_backfill_skips_days_without_data_and_keeps_replay(tmp_path, monkeypatch
     assert len(storage.load_daily(db)) == 2
     assert storage.last_done(db) is None  # backfill не трогает учебное время
 
-<<<<<<< HEAD
+
 CHECKS = [
     {"name": "payments_exist", "ok": True, "value": 297, "threshold": "> 0",
      "message": "Платежей за 2026-08-23: 297"},
@@ -77,7 +78,7 @@ def test_failure_mid_day_leaves_no_checks(tmp_path):
     with pytest.raises(RuntimeError):
         storage.save_day(db, row("2026-08-25"), checks=CHECKS, fail=True)
     assert storage.load_checks(db).empty
-=======
+
 
 def test_backfill_with_only_open_subscriptions(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ROOT", tmp_path)
@@ -102,4 +103,3 @@ def test_backfill_with_only_open_subscriptions(tmp_path, monkeypatch):
     table = storage.load_daily(data_dir / "prime.sqlite")
     assert table.loc[0, "active_subscriptions"] == 1
     assert table.loc[0, "ended_subscriptions"] == 0
->>>>>>> main
