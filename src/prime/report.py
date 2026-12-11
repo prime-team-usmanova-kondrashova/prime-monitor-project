@@ -4,7 +4,7 @@
 import logging
 from datetime import date, timedelta
 
-from prime import checks, data, external, metrics
+from prime import checks, data, external, factors, metrics
 from prime.config import load_settings
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,7 @@ def build_day(report_date: date) -> dict:
 
     day = report_date - timedelta(days=1)
     start = day - timedelta(days=6)
+    previous_start = day - timedelta(days=13)
 
     #проверили наличие актуальных данных
     last_day = data.last_data_day(settings, report_date)
@@ -29,13 +30,30 @@ def build_day(report_date: date) -> dict:
         raise NoDataError(f"Нет данных за {day}")
 
     #загрузили данные
-    payments = data.load_payments(settings, start, day)
+    payments = data.load_payments(settings, previous_start, day)
 
     subscriptions = data.load_subscriptions(
         settings,
-        start - timedelta(days=1),
+        previous_start - timedelta(days=1),
         report_date)
-    quality_checks = checks.run_checks(payments, subscriptions, day)
+    quality_checks = checks.run_checks(
+        payments, subscriptions, day,
+        daily_counts=data.daily_payment_counts(settings, day - timedelta(weeks=settings.quality_weeks), day),
+        duplicates=data.count_duplicate_payments(settings, day),
+        check_duplicates=True)
+
+    #сравниваем две недели
+    weeks = metrics.compare_weeks(payments, subscriptions, day)
+    factor_result = factors.decompose_revenue(
+        weeks["previous"], weeks["current"]
+    )
+
+    waterfall_path = None
+    if factor_result is not None:
+        waterfall_path = factors.save_waterfall(
+            factor_result,
+            settings.data_dir / f"factors-{report_date}.png"
+        )
 
     #получили внешние данные
     rates = external.cbr_rates(day, settings)
@@ -62,6 +80,9 @@ def build_day(report_date: date) -> dict:
         "holidays_ok": holiday is not False,
         "quality_ok": checks.all_passed(quality_checks),
         "checks": quality_checks,
+        "weekly_metrics": weeks,
+        "revenue_factors": factor_result,
+        "waterfall_path": str(waterfall_path) if waterfall_path else None,
     }
 
     #записываем рассчитанные показатели в журнал
@@ -97,6 +118,52 @@ def format_report(row: dict) -> str:
         if not check["ok"]
     ]
 
+    weekly_lines = []
+    weeks = row.get("weekly_metrics")
+
+    if weeks:
+        previous = weeks["previous"]
+        current = weeks["current"]
+        changes = weeks["changes"]
+
+        weekly_lines = [
+            "",
+            "Сравнение с предыдущей неделей:",
+            f"Выручка: {money(previous['revenue'])} → {money(current['revenue'])}",
+            f"Изменение выручки: {money(changes['revenue'])}",
+            f"Платежи: {previous['payment_count']} → {current['payment_count']}",
+            f"Средний платёж: {money(previous['avg_payment'])} → {money(current['avg_payment'])}",
+            f"Активные подписки: {previous['active_subscriptions']} → {current['active_subscriptions']}",
+            f"Новые подписки: {previous['new_subscriptions']} → {current['new_subscriptions']}",
+            f"Завершённые подписки: {previous['ended_subscriptions']} → {current['ended_subscriptions']}",
+            f"Отток: {percent(previous['churn_rate'])} → {percent(current['churn_rate'])}",
+        ]
+
+        if changes["churn_rate"] is not None:
+            weekly_lines.append(
+                f"Изменение оттока: {changes['churn_rate'] * 100:+.2f} п. п."
+            )
+
+    factor_lines = []
+    result = row.get("revenue_factors")
+
+    if result is not None:
+        effects = result["effects"]
+        factor_lines = [
+            "",
+            "Факторный анализ выручки:",
+            f"Вклад активных подписок: {effects['subscriptions']:+,.2f} ₽",
+            f"Вклад частоты платежей: {effects['frequency']:+,.2f} ₽",
+            f"Вклад среднего платежа: {effects['avg_payment']:+,.2f} ₽",
+            f"Общее изменение: {result['change']:+,.2f} ₽",
+            f"Каскадная диаграмма: {row.get('waterfall_path')}",
+        ]
+    elif weeks:
+        factor_lines = [
+            "",
+            "Факторный анализ: недостаточно данных для разложения",
+        ]
+
     return "\n".join([
         f"ПРАЙМ — отчёт на {row['report_date']}",
         f"Данные за {row['day']}, UTC",
@@ -110,6 +177,8 @@ def format_report(row: dict) -> str:
         f"Активные подписки: {row['active_subscriptions']}",
         f"Завершённые подписки: {row['ended_subscriptions']}",
         f"Отток за 7 дней: {percent(row['churn_rate'])}",
+        *weekly_lines,
+        *factor_lines,
         "",
         f"Курс USD: {money(row['USD'])}",
         f"Курс EUR: {money(row['EUR'])}",
