@@ -38,7 +38,7 @@ def build_day(report_date: date) -> dict:
         report_date)
     quality_checks = checks.run_checks(
         payments, subscriptions, day,
-        daily_counts=data.daily_payment_counts(settings, day - timedelta(weeks=4), day),
+        daily_counts=data.daily_payment_counts(settings, day - timedelta(weeks=settings.quality_weeks), day),
         duplicates=data.count_duplicate_payments(settings, day),
         check_duplicates=True)
 
