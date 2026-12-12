@@ -1,0 +1,97 @@
+"""Поиск аномалий в бизнес-показателях.
+
+Как устроено правило. Значение за день сравниваем с медианой того же дня
+недели за WEEKS прошлых недель (вторник — со вторниками: у будней и выходных
+разный уровень). Срабатывает, если отношение к медиане выходит за порог.
+
+Почему отношение, а не «число стандартных отклонений»: разброс по четырём
+точкам неустойчив и часто почти нулевой — на учебной базе с ним за порог 3
+выходило 28 % обычных дней. Отношение к медиане ведёт себя стабильно, а
+пороги подобраны по всей истории (scripts/calibrate_anomalies.py и
+scripts/check_thresholds.py): в обычные дни ни одно правило не срабатывает.
+
+Каждое правило — функция rule_<имя>(history, day) -> dict | None:
+    history — data.daily_history минимум за WEEKS недель до day включительно;
+    None    — всё в норме;
+    dict    — тревога: rule, metric, value, baseline, change, message, hint.
+
+Аномалии ищем только на достоверных данных: если проверки качества не прошли,
+отчёт не вызывает detect, а сообщает о проблеме с данными.
+"""
+
+from datetime import date, timedelta
+
+import pandas as pd
+
+# --- Пороги ----------------------------------------------------------------------
+
+WEEKS = 4             # сколько прошлых недель сравниваем
+MIN_HISTORY = 2       # меньше точек — правило пропускается, а не срабатывает
+
+# Отмены подписок: обычно 0,84–1,23 от медианы (1–99 % дней за 2025–2026).
+# Порог 2× почти вдвое выше самого «шумного» обычного дня; массовые отмены
+# 22–23.08.2026 — в 55 раз больше нормы. Других срабатываний в истории нет.
+CANCELLATIONS_MAX_RATIO = 2.0
+
+
+# --- Общая часть -----------------------------------------------------------------
+
+def baseline(history: pd.DataFrame, day: date, metric: str, weeks: int = WEEKS) -> float | None:
+    """Медиана метрики в тот же день недели за weeks прошлых недель.
+
+    None — истории меньше MIN_HISTORY точек: сравнивать не с чем.
+    """
+    past = [history.at[d, metric] for d in (day - timedelta(weeks=k) for k in range(1, weeks + 1))
+            if d in history.index and pd.notna(history.at[d, metric])]
+    if len(past) < MIN_HISTORY:
+        return None
+    return float(pd.Series(past).median())
+
+
+def compare(history: pd.DataFrame, day: date, metric: str) -> tuple[float, float, float] | None:
+    """Значение за день, обычное значение и их отношение. None — сравнивать нельзя."""
+    if day not in history.index or pd.isna(history.at[day, metric]):
+        return None
+    base = baseline(history, day, metric)
+    if not base:
+        return None
+    value = float(history.at[day, metric])
+    return value, base, value / base
+
+
+def _number(x: float) -> str:
+    return f"{x:,.0f}".replace(",", " ")
+
+
+# --- Правила ---------------------------------------------------------------------
+
+def rule_cancellations_spike(history: pd.DataFrame, day: date) -> dict | None:
+    """Отмен подписок за день больше чем в CANCELLATIONS_MAX_RATIO раза от обычного."""
+    result = compare(history, day, "ended_subscriptions")
+    if result is None:
+        return None
+    value, base, ratio = result
+    if ratio <= CANCELLATIONS_MAX_RATIO:
+        return None
+    return {
+        "rule": "cancellations_spike",
+        "metric": "ended_subscriptions",
+        "value": value,
+        "baseline": base,
+        "change": round(ratio, 2),
+        "message": (f"Отмены подписок за {day:%d.%m}: {_number(value)} — "
+                    f"в {ratio:.1f} раза больше обычного (≈{_number(base)} в этот день недели)"),
+        "hint": ("Проверить причины отмен: сбой списаний, изменение тарифов, "
+                 "массовые жалобы; следить за выручкой в ближайшие дни"),
+    }
+
+
+# Список правил: свои правила добавляйте в конец файла и в этот список.
+RULES = [rule_cancellations_spike]
+
+
+# --- Запуск всех правил ------------------------------------------------------------
+
+def detect(history: pd.DataFrame, day: date) -> list[dict]:
+    """Все сработавшие правила за день (пустой список — день обычный)."""
+    return [alert for rule in RULES if (alert := rule(history, day)) is not None]
