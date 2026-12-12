@@ -82,3 +82,27 @@ def test_replay_no_data(tmp_path, monkeypatch):
 
     assert storage.last_done(settings.storage_file) is None
     assert storage.load_daily(settings.storage_file).empty
+
+
+def test_replay_advances_over_missing_days(tmp_path, monkeypatch):
+    settings = SimpleNamespace(
+        storage_file=tmp_path / "prime.sqlite",
+        replay_start=date(2026, 4, 15),
+        history_end=date(2026, 8, 30),
+    )
+    monkeypatch.setattr(replay, "load_settings", lambda: settings)
+    monkeypatch.setattr(report, "load_settings", lambda: settings)
+    monkeypatch.setattr(report.data, "last_data_day", lambda *_: date(2026, 4, 13))
+
+    first = replay.run_replay()
+    second = replay.run_replay()
+
+    assert first["report_date"] == "2026-04-15"
+    assert first["revenue_day"] is None
+    assert "нет платежей" in report.format_report(first)
+    assert second["report_date"] == "2026-04-16"
+    assert storage.last_done(settings.storage_file) == date(2026, 4, 16)
+
+    history = storage.load_checks(settings.storage_file)
+    assert history["name"].tolist() == ["payments_exist", "payments_exist"]
+    assert not history["ok"].any()

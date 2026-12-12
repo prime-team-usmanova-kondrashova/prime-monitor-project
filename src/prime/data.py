@@ -69,6 +69,32 @@ where paid_at >= :start
   and paid_at <  :end
 """
 
+# Платежи по дням для поиска аномалий: выручка и число успешных платежей.
+SQL_DAILY_PAYMENTS = """
+select (paid_at at time zone 'UTC')::date                 as day,
+       coalesce(sum(amount) filter (where status = 'success'), 0) as revenue,
+       count(*) filter (where status = 'success')          as payments
+from prime.payments
+where paid_at >= :start
+  and paid_at <  :end
+group by 1
+"""
+
+# Новые и закончившиеся подписки по дням. Окончание учитывается в день,
+# когда оно произошло, и только если известно до :end (дата отчёта).
+SQL_DAILY_SUBSCRIPTIONS = """
+select day, sum(is_new) as new_subscriptions, sum(is_ended) as ended_subscriptions
+from (
+    select (started_at at time zone 'UTC')::date as day, 1 as is_new, 0 as is_ended
+    from prime.subscriptions
+    where started_at >= :start and started_at < :end
+    union all
+    select (ended_at at time zone 'UTC')::date, 0, 1
+    from prime.subscriptions
+    where ended_at >= :start and ended_at < :end
+) as events
+group by day
+"""
 
 
 def _midnight_utc(d: date) -> datetime:
@@ -188,3 +214,42 @@ def count_duplicate_payments(settings: Settings, day: date) -> int | None:
         duplicates = int(table["payment_id"].duplicated().sum())
     log.info("Дублей платежей за %s: %d", day, duplicates)
     return duplicates
+
+# --- функции для поиска аномалий ---------------------------------------------
+
+HISTORY_COLUMNS = ["revenue", "payments", "avg_payment", "new_subscriptions", "ended_subscriptions"]
+
+
+def daily_history(settings: Settings, start: date, end: date) -> pd.DataFrame:
+    """Метрики по дням с start по end включительно, индекс — день (date).
+
+    Колонки: revenue, payments, avg_payment, new_subscriptions, ended_subscriptions.
+    Всё считается агрегатами в SQL: одна строка на день. Дни без событий — нули.
+    """
+    if settings.source == "db":
+        params = {"start": _midnight_utc(start), "end": _midnight_utc(end + timedelta(days=1))}
+        pays = _query(SQL_DAILY_PAYMENTS, params)
+        subs = _query(SQL_DAILY_SUBSCRIPTIONS, params)
+        for table in (pays, subs):
+            table["day"] = pd.to_datetime(table["day"]).dt.date
+    else:
+        p = load_payments(settings, start, end)
+        p = p[p["status"] == "success"]
+        pays = (p.assign(day=p["paid_at"].dt.floor("D").dt.date.astype(object))
+                 .groupby("day").agg(revenue=("amount", "sum"), payments=("amount", "size"))
+                 .reset_index())
+        s = load_subscriptions(settings, start, end + timedelta(days=1))
+        new = s["started_at"].dt.floor("D").dt.date.astype(object).value_counts()
+        ended = s["ended_at"].dropna().dt.floor("D").dt.date.astype(object).value_counts()
+        subs = pd.DataFrame({"new_subscriptions": new, "ended_subscriptions": ended})
+        subs = subs.rename_axis("day").reset_index()
+
+    days = pd.Index([start + timedelta(days=i) for i in range((end - start).days + 1)], name="day")
+    table = (pays.set_index("day").join(subs.set_index("day"), how="outer")
+             .reindex(days).fillna(0))
+    table["revenue"] = table["revenue"].astype(float)
+    for col in ("payments", "new_subscriptions", "ended_subscriptions"):
+        table[col] = table[col].astype(int)
+    table["avg_payment"] = (table["revenue"] / table["payments"]).where(table["payments"] > 0)
+    log.info("История метрик %s..%s: %d дн.", start, end, len(table))
+    return table[HISTORY_COLUMNS]

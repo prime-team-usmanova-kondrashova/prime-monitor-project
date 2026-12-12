@@ -63,6 +63,7 @@ class Settings:
     log_file: Path
     storage_file: Path  # SQLite с результатами и отметкой replay    
     replay_start: date
+    history_end: date  # последняя дата событий в учебной базе
     http_timeout: float
     http_retries: int
     max_failed_share: float   # порог доли неуспешных платежей
@@ -81,6 +82,7 @@ def load_settings() -> Settings:
         log_file=ROOT / "logs" / "prime.log",
         storage_file=ROOT / "data" / "prime.sqlite",        
         replay_start=date.fromisoformat(os.getenv("PRIME_REPLAY_START", "2026-08-20")),
+        history_end=date.fromisoformat(os.getenv("PRIME_HISTORY_END", "2026-08-30")),
         http_timeout=float(os.getenv("PRIME_HTTP_TIMEOUT", "10")),
         http_retries=int(os.getenv("PRIME_HTTP_RETRIES", "3")),
         max_failed_share=float(os.getenv("PRIME_MAX_FAILED_SHARE", DEFAULT_MAX_FAILED_SHARE)),
