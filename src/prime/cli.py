@@ -5,9 +5,10 @@ import argparse
 import logging
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 
 
-from prime import backfill, report, replay, storage
+from prime import backfill, report, replay, storage, telegram
 from prime.config import load_settings
 from prime.logging_setup import setup_logging
 
@@ -69,6 +70,25 @@ def run_backfill(start: date, end: date) -> None:
         raise RuntimeError(f"backfill: {len(result['failed'])} дат с ошибкой")
 
 
+def output_report(row: dict, args, settings) -> None:
+    text = report.format_report(row)
+    print(text)
+
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text + "\n", encoding="utf-8")
+        log.info("Отчёт сохранён в %s", args.output)
+
+    if args.send:
+        message = "\n".join(
+            line for line in text.splitlines()
+            if not line.startswith("Каскадная диаграмма:")
+        )
+        telegram.send_message(settings, message)
+        if row.get("waterfall_path"):
+            telegram.send_photo(settings, Path(row["waterfall_path"]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="prime",
@@ -96,6 +116,14 @@ def main() -> None:
         "--fail",
         action="store_true",
         help="Имитация сбоя")
+
+    for command in (report_cmd, replay_cmd):
+        command.add_argument(
+            "--output", type=Path,
+            help="Сохранить текст отчёта в файл")
+        command.add_argument(
+            "--send", action="store_true",
+            help="Отправить отчёт в Telegram")
 
     backfill_cmd = commands.add_parser(
         "backfill",
@@ -137,12 +165,14 @@ def main() -> None:
 
     #выполняем команду и обрабатываем ошибки
     try:
+        if getattr(args, "send", False):
+            telegram.check_settings(settings)
+
         if args.command == "report":
-            print(report.format_report(report.build_day(args.date)))
+            output_report(report.build_day(args.date), args, settings)
 
         elif args.command == "replay":
-            row = replay.run_replay(fail=args.fail)
-            print(report.format_report(row))
+            output_report(replay.run_replay(fail=args.fail), args, settings)
 
         elif args.command == "backfill":
             run_backfill(args.start, args.end)
