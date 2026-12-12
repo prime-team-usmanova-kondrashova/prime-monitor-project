@@ -14,12 +14,45 @@ class NoDataError(Exception):
     """За нужный день в базе нет данных"""
 
 
+class HistoryEndedError(NoDataError):
+    """Дата отчёта находится после конца учебной истории."""
+
+
+def missing_day(report_date: date, day: date) -> dict:
+    """Сформировать отчёт о пропуске данных внутри истории."""
+    return {
+        "report_date": report_date.isoformat(),
+        "day": day.isoformat(),
+        "missing_data": True,
+        "quality_ok": False,
+        "checks": [{
+            "name": "payments_exist",
+            "ok": False,
+            "value": 0,
+            "threshold": "> 0",
+            "message": f"За {day} нет платежей в источнике",
+        }],
+        "revenue_day": None,
+        "revenue_7d": None,
+        "avg_payment": None,
+        "active_subscriptions": None,
+        "new_subscriptions": None,
+        "ended_subscriptions": None,
+        "churn_rate": None,
+    }
+
+
 def build_day(report_date: date) -> dict:
     """Рассчитать показатели на дату отчета"""
 
     settings = load_settings()
 
     day = report_date - timedelta(days=1)
+
+    if day > settings.history_end:
+        raise HistoryEndedError(
+            f"История закончилась {settings.history_end} (UTC)"
+        )
     start = day - timedelta(days=6)
     previous_start = day - timedelta(days=13)
 
@@ -27,7 +60,8 @@ def build_day(report_date: date) -> dict:
     last_day = data.last_data_day(settings, report_date)
 
     if last_day is None or last_day < day:
-        raise NoDataError(f"Нет данных за {day}")
+        log.warning("За %s нет платежей в источнике", day)
+        return missing_day(report_date, day)
 
     #загрузили данные
     payments = data.load_payments(settings, previous_start, day)
@@ -93,6 +127,14 @@ def build_day(report_date: date) -> dict:
 
 def format_report(row: dict) -> str:
     """Показатели в текстовый отчет"""
+
+    if row.get("missing_data"):
+        message = row["checks"][0]["message"]
+        return (
+            f"ПРАЙМ — отчёт на {row['report_date']}\n"
+            f"⚠ Качество данных: {message}.\n"
+            "Бизнес-показатели за этот отчёт недоступны."
+        )
 
     def money(value):
         return f"{value:,.2f} ₽" if value is not None else "Нет данных"
