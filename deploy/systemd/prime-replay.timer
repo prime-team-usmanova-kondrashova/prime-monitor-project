@@ -1,0 +1,18 @@
+# Расписание replay: раз в час.
+# Persistent=true — если сервер был выключен во время запуска, пропущенный
+# запуск выполнится сразу после включения. Таймер включён через
+# systemctl enable, поэтому после перезагрузки работает без ручных действий.
+# Каждый запуск берёт первый необработанный день, так что пропусков дат нет.
+
+[Unit]
+Description=PRIME: replay раз в час
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+# небольшой случайный сдвиг, чтобы не нагружать общую базу ровно в :00
+RandomizedDelaySec=5min
+Unit=prime-replay.service
+
+[Install]
+WantedBy=timers.target

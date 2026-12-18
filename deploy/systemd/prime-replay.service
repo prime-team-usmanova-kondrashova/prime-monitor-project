@@ -1,0 +1,20 @@
+# Один запуск replay: обработать следующий день и отправить отчёт в Telegram.
+# Запускается таймером prime-replay.timer. Если команда завершилась с ошибкой
+# (код выхода не 0), systemd запускает prime-failure.service — уведомление в Telegram.
+#
+# Пути рассчитаны на установку из README: пользователь prime,
+# проект в /home/prime/prime-monitor, uv в /home/prime/.local/bin.
+
+[Unit]
+Description=PRIME: replay следующего дня
+Wants=network-online.target
+After=network-online.target
+OnFailure=prime-failure.service
+
+[Service]
+Type=oneshot
+User=prime
+WorkingDirectory=/home/prime/prime-monitor
+ExecStart=/home/prime/.local/bin/uv run prime replay --send
+# если база или Telegram зависли, не ждём бесконечно
+TimeoutStartSec=20min
