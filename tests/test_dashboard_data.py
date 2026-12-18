@@ -47,3 +47,64 @@ def test_revenue_factors_for_date(tmp_path):
     result = dashboard_data.revenue_factors(db, date(2026, 8, 30))
     assert result["effects"]["subscriptions"] == 0.5
     assert dashboard_data.revenue_factors(db, date(2026, 9, 1)) is None
+
+
+def fill_history(db, spike_day: str = "2026-08-23"):
+    """Пять недель дней с одинаковыми значениями и одним всплеском отмен."""
+    from datetime import timedelta
+    day = date(2026, 7, 20)
+    while day <= date(2026, 8, 24):
+        ended = 250 * 55 if day.isoformat() == spike_day else 250
+        row = {"report_date": (day + timedelta(days=1)).isoformat(), "day": day.isoformat(),
+               "revenue_day": 2_000_000.0, "avg_payment": 300.0, "ended_subscriptions": ended,
+               "USD": 85.0, "EUR": 98.0, "holiday": None}
+        storage.save_day(db, row)
+        day += timedelta(days=1)
+
+
+def test_corridor_marks_only_the_spike(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)
+    band = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "ended_subscriptions")
+    assert list(band.index[band["outside"]]) == [date(2026, 8, 23)]
+    assert band.loc[date(2026, 8, 20), "high"] == 500.0          # 2 × медиана 250
+    revenue = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "revenue_day")
+    assert not revenue["outside"].any()
+
+
+def test_external_table_has_rates(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)
+    table = dashboard_data.external_table(db, date(2026, 8, 20), date(2026, 8, 22))
+    assert list(table["USD"]) == [85.0, 85.0, 85.0]
+
+
+def test_week_comparison_table(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    weeks = {"previous": {"revenue": 100.0, "churn_rate": 0.01},
+             "current": {"revenue": 110.0, "churn_rate": 0.02}}
+    storage.save_day(db, {"report_date": "2026-08-24", "weekly_metrics": weeks})
+    table = dashboard_data.week_comparison(db, date(2026, 8, 24)).set_index("Показатель")
+    assert table.loc["Выручка, ₽", "Изменение"] == "+10.0%"
+    assert table.loc["Отток", "Изменение"] == "+1.00 п. п."
+
+
+def test_corridor_shows_data_problems_separately(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)
+    storage.save_day(db, {"report_date": "2026-08-25", "day": "2026-08-24",
+                          "revenue_day": 900_000.0, "avg_payment": 300.0,
+                          "ended_subscriptions": 250, "quality_ok": False})
+    band = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "revenue_day")
+    assert band.loc[date(2026, 8, 24), "data_problem"]
+    assert not band.loc[date(2026, 8, 24), "outside"]        # сбой данных — не аномалия
+
+
+def test_corridor_has_every_day_of_period(tmp_path):
+    import pandas as pd
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)
+    band = dashboard_data.corridor(db, date(2026, 8, 20), date(2026, 9, 3), "revenue_day")
+    assert len(band) == 15                                       # каждый день периода
+    assert pd.isna(band.loc[date(2026, 9, 2), "value"])          # пропуск → разрыв линии
+    assert pd.isna(band.loc[date(2026, 9, 2), "median"])         # и без полосы нормы

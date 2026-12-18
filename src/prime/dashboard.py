@@ -6,11 +6,13 @@
 показать, сначала наполните его: uv run prime backfill --start … --end …
 """
 
+from datetime import timedelta
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import streamlit as st
 
-from prime import dashboard_data, factors
+from prime import dashboard_charts, dashboard_data, factors
 from prime.config import load_settings
 
 st.set_page_config(page_title="Мониторинг ПРАЙМ", layout="wide")
@@ -66,7 +68,42 @@ else:
         st.subheader(dashboard_data.METRICS[metric])
         st.line_chart(table[metric])
 
+# --- Коридор нормы ---------------------------------------------------------------
 
+st.header("Коридор нормы")
+st.caption("Каждый день сравниваем с медианой того же дня недели за 4 прошлые недели. "
+           "Полоса — допустимый разброс, тот же, что в правилах аномалий; пороги подобраны "
+           "по всей истории так, чтобы обычные дни оставались внутри. Даты — дни событий.")
+day_start, day_end = start - timedelta(days=1), end - timedelta(days=1)
+for metric, rule in dashboard_data.CORRIDORS.items():
+    band = dashboard_data.corridor(db, day_start, day_end, metric)
+    if band.empty or band["median"].isna().all():
+        st.info(f"{rule['label']}: для коридора нужны сохранённые отчёты за 4 недели до периода.")
+        continue
+    limits = (f"±{(rule['high'] - 1):.0%}" if rule["low"] is not None
+              else f"не больше чем в {rule['high']:.0f} раза от обычного")
+    fig = dashboard_charts.corridor_chart(band, f"{rule['label']} — норма {limits}",
+                                          log=rule["low"] is None)
+    st.pyplot(fig)
+    plt.close(fig)
+
+
+# --- Внешние данные ----------------------------------------------------------------
+
+st.header("Внешние данные")
+external = dashboard_data.external_table(db, start, end)
+if external.empty or external["USD"].isna().all():
+    st.info("Курсы ЦБ за этот период не сохранены: при расчёте отчётов источник был недоступен.")
+else:
+    st.caption("Помогает отличить рыночные причины от наших: рост курса и праздники "
+               "рядом с изменениями выручки.")
+    fig = dashboard_charts.external_chart(external)
+    st.pyplot(fig)
+    plt.close(fig)
+    holidays = external[external["holiday"].notna() & (external["holiday"] != "")]
+    if not holidays.empty:
+        st.caption("Праздники: " + ", ".join(f"{d:%d.%m} — {h}" for d, h in holidays["holiday"].items()))
+        
 # --- Проверки качества данных ---------------------------------------------------
 
 st.header("Проверки качества данных")
@@ -95,10 +132,18 @@ else:
     png = Path(settings.data_dir) / f"factors-{factor_date}.png"
     if not png.exists():
         factors.save_waterfall(result, png)  # картинку рисует код факторного анализа
-    st.image(str(png))
+    left, right = st.columns([3, 2])
+    left.image(str(png))
+    weeks = dashboard_data.week_comparison(db, factor_date)
+    if weeks.empty:
+        right.info("Нет недельного сравнения для этой даты.")
+    else:
+        right.subheader("Неделя к неделе")
+        right.dataframe(weeks, hide_index=True)
 
 
 # --- История аномалий -----------------------------------------------------------
 
 st.header("История аномалий")
-st.info("Появится вместе с правилами аномалий (п. 3.6).")
+st.info("Журнал тревог появится вместе с защитой от повторов (таблица инцидентов). "
+        "Пока дни, когда правила сработали бы, видны красными точками в «Коридоре нормы».")

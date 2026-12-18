@@ -4,13 +4,13 @@
 Поэтому их можно проверить тестами без Streamlit.
 """
 
-from datetime import date
+from datetime import date, timedelta
+
 from pathlib import Path
 
 import pandas as pd
 
-from prime import storage
-
+from prime import anomalies, storage
 
 # --- Подписи -------------------------------------------------------------------
 
@@ -103,3 +103,125 @@ def revenue_factors(path: Path, report_date: date) -> dict | None:
         return None
     factors = row.iloc[0]["revenue_factors"]
     return factors if isinstance(factors, dict) else None
+
+
+# --- Коридор нормы ---------------------------------------------------------------
+
+# Те же правила, что в anomalies.py: медиана того же дня недели за 4 недели
+# и допустимое отношение к ней. low/high — границы отношения (None — без границы).
+CORRIDORS = {
+    "revenue_day": {"label": "Выручка за день, ₽", "low": 0.90, "high": 1.10},
+    "avg_payment": {"label": "Средний платёж, ₽", "low": 0.95, "high": 1.05},
+    "ended_subscriptions": {"label": "Отмены подписок за день", "low": None,
+                            "high": anomalies.CANCELLATIONS_MAX_RATIO},
+}
+
+
+def daily_values(path: Path) -> pd.DataFrame:
+    """Метрики по дню событий (day = дата отчёта − 1) из всех сохранённых отчётов.
+
+    Колонка data_problem — проверки качества за этот день не прошли.
+    """
+    daily = storage.load_daily(path)
+    if daily.empty or "day" not in daily.columns:
+        return pd.DataFrame()
+    table = daily.set_index(pd.to_datetime(daily["day"]).dt.date)
+    columns = [c for c in CORRIDORS if c in table.columns]
+    values = table[columns].apply(pd.to_numeric, errors="coerce")
+    quality = table["quality_ok"] if "quality_ok" in table.columns else pd.Series(True, index=table.index)
+    values["data_problem"] = quality.map(lambda ok: ok is False)
+    return values.sort_index()
+
+
+def corridor(path: Path, start: date, end: date, metric: str) -> pd.DataFrame:
+    """Показатель, медиана того же дня недели за 4 недели, границы нормы и выход за них.
+
+    Медиана считается по всем сохранённым дням, поэтому для начала периода
+    нужны сохранённые отчёты за 4 недели до него.
+    """
+    values = daily_values(path)
+    if values.empty or metric not in values.columns:
+        return pd.DataFrame()
+    series = values[metric].where(~values["data_problem"])   # битые дни не идут в медиану
+    rule = CORRIDORS[metric]
+    rows = []
+    day = start
+    while day <= end:                       # каждый день периода: пропуски дают разрыв линии
+        stored = day in values.index
+        problem = bool(values.at[day, "data_problem"]) if stored else False
+        value = values.at[day, metric] if stored else None
+        past = [series.get(day - timedelta(weeks=k)) for k in range(1, anomalies.WEEKS + 1)]
+        past = [v for v in past if v is not None and pd.notna(v)]
+        enough = stored and len(past) >= anomalies.MIN_HISTORY   # в пропуске полосу не рисуем
+        median = float(pd.Series(past).median()) if enough else None
+        low = median * rule["low"] if median is not None and rule["low"] is not None else None
+        high = median * rule["high"] if median is not None and rule["high"] is not None else None
+        outside = (not problem and value is not None and pd.notna(value) and median is not None
+                   and ((low is not None and value < low) or (high is not None and value > high)))
+        rows.append({"day": day, "value": value, "median": median, "low": low, "high": high,
+                     "outside": bool(outside), "data_problem": problem})
+        day += timedelta(days=1)
+    table = pd.DataFrame(rows).set_index("day")
+    return table if table["value"].notna().any() else pd.DataFrame()
+
+# --- Внешние данные ----------------------------------------------------------------
+
+def external_table(path: Path, start: date, end: date) -> pd.DataFrame:
+    """Выручка, курсы ЦБ и праздники по дню событий за период отчётов."""
+    daily = _in_period(storage.load_daily(path), start, end)
+    if daily.empty or "day" not in daily.columns:
+        return pd.DataFrame()
+    table = pd.DataFrame({"day": pd.to_datetime(daily["day"]).dt.date})
+    for column in ("revenue_day", "USD", "EUR"):
+        table[column] = pd.to_numeric(daily.get(column), errors="coerce")
+    table["holiday"] = daily["holiday"] if "holiday" in daily.columns else None
+    return table.set_index("day").sort_index()
+
+
+
+# --- Неделя к неделе ---------------------------------------------------------------
+
+WEEK_METRICS = {
+    "revenue": "Выручка, ₽",
+    "payment_count": "Платежи",
+    "avg_payment": "Средний платёж, ₽",
+    "active_subscriptions": "Активные подписки",
+    "new_subscriptions": "Новые подписки",
+    "ended_subscriptions": "Завершённые подписки",
+    "churn_rate": "Отток",
+}
+
+
+def week_comparison(path: Path, report_date: date) -> pd.DataFrame:
+    """Таблица «прошлая неделя → эта неделя → изменение» из сохранённого отчёта."""
+    daily = storage.load_daily(path)
+    if daily.empty or "weekly_metrics" not in daily.columns:
+        return pd.DataFrame()
+    row = daily[daily["report_date"] == report_date.isoformat()]
+    weeks = row.iloc[0]["weekly_metrics"] if not row.empty else None
+    if not isinstance(weeks, dict):
+        return pd.DataFrame()
+
+    def show(name, value):
+        if value is None or pd.isna(value):
+            return "—"
+        if name == "churn_rate":
+            return f"{value:.2%}"
+        return f"{value:,.0f}".replace(",", " ")
+
+    rows = []
+    for name, label in WEEK_METRICS.items():
+        before, after = weeks["previous"].get(name), weeks["current"].get(name)
+        if before is None or after is None:
+            change = "—"
+        elif name == "churn_rate":
+            change = f"{(after - before) * 100:+.2f} п. п."
+        else:
+            change = f"{(after - before) / before:+.1%}" if before else "—"
+        rows.append({"Показатель": label, "Прошлая неделя": show(name, before),
+                     "Эта неделя": show(name, after), "Изменение": change})
+    return pd.DataFrame(rows)
+
+
+
+
