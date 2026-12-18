@@ -35,6 +35,33 @@ CHECK_NAMES = {
     "payment_volume": "Объём платежей",
 }
 
+# --- Праздники РФ ------------------------------------------------------------------
+
+# Официальные нерабочие праздничные дни (ст. 112 Трудового кодекса РФ).
+# Берём из календаря, а не только из ответов API: так праздники видны
+# на любом периоде, даже если в день расчёта отчёта источник был недоступен.
+RU_HOLIDAYS = {
+    (1, 1): "Новогодние каникулы", (1, 2): "Новогодние каникулы",
+    (1, 3): "Новогодние каникулы", (1, 4): "Новогодние каникулы",
+    (1, 5): "Новогодние каникулы", (1, 6): "Новогодние каникулы",
+    (1, 7): "Рождество Христово", (1, 8): "Новогодние каникулы",
+    (2, 23): "День защитника Отечества",
+    (3, 8): "Международный женский день",
+    (5, 1): "Праздник Весны и Труда",
+    (5, 9): "День Победы",
+    (6, 12): "День России",
+    (11, 4): "День народного единства",
+}
+
+
+def holidays_between(start: date, end: date) -> dict[date, str]:
+    """Праздники РФ с start по end включительно."""
+    found, day = {}, start
+    while day <= end:
+        if (day.month, day.day) in RU_HOLIDAYS:
+            found[day] = RU_HOLIDAYS[(day.month, day.day)]
+        day += timedelta(days=1)
+    return found
 
 # --- Вспомогательные функции ---------------------------------------------------
 
@@ -65,7 +92,42 @@ def metrics_table(path: Path, start: date, end: date) -> pd.DataFrame:
     table = daily.set_index(pd.to_datetime(daily["report_date"]))
     return table[[m for m in METRICS if m in table.columns]].astype(float)
 
+# --- Карточки дня ----------------------------------------------------------------
 
+KPI = ["revenue_day", "active_subscriptions", "new_subscriptions", "churn_rate"]
+
+
+def day_summary(path: Path, start: date, end: date) -> dict | None:
+    """Показатели последнего дня периода с корректными данными и того же дня неделей раньше.
+
+    Дни, где проверки качества не прошли, пропускаем: иначе неполная выгрузка
+    выглядела бы как обвал выручки. Возвращает day, compare_day, values,
+    previous (None, если отчёта неделей раньше нет) и skipped (пропущенные дни).
+    """
+    daily = _in_period(storage.load_daily(path), start, end)
+    if daily.empty or "day" not in daily.columns:
+        return None
+    daily = daily.assign(_day=pd.to_datetime(daily["day"]).dt.date).sort_values("_day")
+    ok = daily["quality_ok"].map(lambda q: q is not False) if "quality_ok" in daily.columns \
+        else pd.Series(True, index=daily.index)
+    good = daily[ok]
+    if good.empty:
+        return None
+    row = good.iloc[-1]
+    day = row["_day"]
+    skipped = [d for d in daily.loc[~ok, "_day"] if d > day]
+
+    compare_day = day - timedelta(days=7)        # тот же день недели неделей раньше
+    every = storage.load_daily(path)
+    before = every[pd.to_datetime(every["day"]).dt.date == compare_day]
+
+    def pick(r):
+        return {m: (float(r[m]) if m in r and pd.notna(r[m]) else None) for m in KPI}
+
+    return {"day": day, "compare_day": compare_day, "values": pick(row),
+            "previous": pick(before.iloc[0]) if not before.empty else None, "skipped": skipped}
+
+            
 # --- Проверки качества ---------------------------------------------------------
 
 def checks_matrix(path: Path, start: date, end: date) -> pd.DataFrame:
@@ -105,7 +167,7 @@ def revenue_factors(path: Path, report_date: date) -> dict | None:
     return factors if isinstance(factors, dict) else None
 
 
-# --- Коридор нормы ---------------------------------------------------------------
+# --- Доверительный интервал (интервал нормы) ---------------------------------------------------------------
 
 # Те же правила, что в anomalies.py: медиана того же дня недели за 4 недели
 # и допустимое отношение к ней. low/high — границы отношения (None — без границы).
@@ -156,10 +218,11 @@ def corridor(path: Path, start: date, end: date, metric: str) -> pd.DataFrame:
         median = float(pd.Series(past).median()) if enough else None
         low = median * rule["low"] if median is not None and rule["low"] is not None else None
         high = median * rule["high"] if median is not None and rule["high"] is not None else None
-        outside = (not problem and value is not None and pd.notna(value) and median is not None
-                   and ((low is not None and value < low) or (high is not None and value > high)))
+        usable = not problem and value is not None and pd.notna(value) and median is not None
+        drop = bool(usable and low is not None and value < low)
+        rise = bool(usable and high is not None and value > high)
         rows.append({"day": day, "value": value, "median": median, "low": low, "high": high,
-                     "outside": bool(outside), "data_problem": problem})
+                     "outside": drop or rise, "drop": drop, "rise": rise, "data_problem": problem})        
         day += timedelta(days=1)
     table = pd.DataFrame(rows).set_index("day")
     return table if table["value"].notna().any() else pd.DataFrame()
@@ -175,8 +238,9 @@ def external_table(path: Path, start: date, end: date) -> pd.DataFrame:
     for column in ("revenue_day", "USD", "EUR"):
         table[column] = pd.to_numeric(daily.get(column), errors="coerce")
     table["holiday"] = daily["holiday"] if "holiday" in daily.columns else None
+    quality = daily["quality_ok"] if "quality_ok" in daily.columns else pd.Series(True, index=daily.index)
+    table["data_problem"] = quality.map(lambda ok: ok is False).values
     return table.set_index("day").sort_index()
-
 
 
 # --- Неделя к неделе ---------------------------------------------------------------

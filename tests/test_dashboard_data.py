@@ -108,3 +108,34 @@ def test_corridor_has_every_day_of_period(tmp_path):
     assert len(band) == 15                                       # каждый день периода
     assert pd.isna(band.loc[date(2026, 9, 2), "value"])          # пропуск → разрыв линии
     assert pd.isna(band.loc[date(2026, 9, 2), "median"])         # и без полосы нормы
+
+
+def test_holidays_from_calendar():
+    found = dashboard_data.holidays_between(date(2026, 1, 1), date(2026, 3, 10))
+    assert found[date(2026, 1, 7)] == "Рождество Христово"
+    assert found[date(2026, 1, 8)] == "Новогодние каникулы"
+    assert date(2026, 2, 23) in found and date(2026, 3, 8) in found
+    assert len(found) == 10                     # 8 январских + 23.02 + 08.03
+
+
+def test_day_summary_skips_bad_day_and_compares_week_ago(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)                            # дни 20.07–24.08, отчёты до 25.08
+    storage.save_day(db, {"report_date": "2026-08-25", "day": "2026-08-24",
+                          "revenue_day": 900_000.0, "quality_ok": False})
+    summary = dashboard_data.day_summary(db, date(2026, 8, 20), date(2026, 8, 25))
+    assert summary["day"] == date(2026, 8, 23)               # битый 24.08 пропущен
+    assert summary["compare_day"] == date(2026, 8, 16)       # неделей раньше
+    assert summary["skipped"] == [date(2026, 8, 24)]
+    assert summary["values"]["revenue_day"] == 2_000_000.0
+
+
+def test_corridor_separates_drop_and_rise(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_history(db)
+    storage.save_day(db, {"report_date": "2026-08-23", "day": "2026-08-22",
+                          "revenue_day": 1_000_000.0, "avg_payment": 300.0, "ended_subscriptions": 250})
+    band = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "revenue_day")
+    assert band.loc[date(2026, 8, 22), "drop"] and not band.loc[date(2026, 8, 22), "rise"]
+    spikes = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "ended_subscriptions")
+    assert spikes.loc[date(2026, 8, 23), "rise"]
