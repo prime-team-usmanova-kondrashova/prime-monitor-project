@@ -4,7 +4,7 @@
 import logging
 from datetime import date, timedelta
 
-from prime import checks, data, external, factors, metrics
+from prime import anomalies, checks, data, external, factors, metrics
 from prime.config import load_settings
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ def missing_day(report_date: date, day: date) -> dict:
         "day": day.isoformat(),
         "missing_data": True,
         "quality_ok": False,
+        "anomalies": anomalies.evaluate(None, day, data_ok=False),
         "checks": [{
             "name": "payments_exist",
             "ok": False,
@@ -76,6 +77,22 @@ def build_day(report_date: date) -> dict:
         duplicates=data.count_duplicate_payments(settings, day),
         check_duplicates=True)
 
+    #ищем аномалии только на достоверных данных
+    quality_ok = checks.all_passed(quality_checks)
+
+    history = None
+    if quality_ok:
+        history = data.daily_history(
+            settings,
+            day - timedelta(weeks=anomalies.WEEKS),
+            day,
+        )
+        history = history[history["payments"] > 0]
+
+    anomaly_results = anomalies.evaluate(
+        history, day, data_ok=quality_ok
+    )
+
     #сравниваем две недели
     weeks = metrics.compare_weeks(payments, subscriptions, day)
     factor_result = factors.decompose_revenue(
@@ -112,7 +129,8 @@ def build_day(report_date: date) -> dict:
         "EUR": rates.get("EUR") if rates else None,
         "holiday": holiday or None,
         "holidays_ok": holiday is not False,
-        "quality_ok": checks.all_passed(quality_checks),
+        "quality_ok": quality_ok,
+        "anomalies": anomaly_results,
         "checks": quality_checks,
         "weekly_metrics": weeks,
         "revenue_factors": factor_result,
@@ -159,6 +177,34 @@ def format_report(row: dict) -> str:
         for check in row.get("checks", [])
         if not check["ok"]
     ]
+
+    anomaly_lines = []
+    results = row.get("anomalies", [])
+
+    if results:
+        alerts = [item for item in results if item["fired"]]
+
+        anomaly_lines = ["", "Бизнес-аномалии:"]
+
+        if not row.get("quality_ok"):
+            anomaly_lines.append(
+                "Проверка пропущена из-за качества данных."
+            )
+        elif alerts:
+            for alert in alerts:
+                anomaly_lines.append(f"⚠ {alert['message']}")
+                anomaly_lines.append(
+                    f"Рекомендация: {alert['hint']}"
+                )
+        elif all(item["evaluated"] for item in results):
+            anomaly_lines.append("Аномалии не обнаружены.")
+
+        skipped = sum(not item["evaluated"] for item in results)
+
+        if skipped and row.get("quality_ok"):
+            anomaly_lines.append(
+                f"Пропущено правил из-за нехватки истории: {skipped}"
+            )
 
     weekly_lines = []
     weeks = row.get("weekly_metrics")
@@ -221,6 +267,7 @@ def format_report(row: dict) -> str:
         f"Отток за 7 дней: {percent(row['churn_rate'])}",
         *weekly_lines,
         *factor_lines,
+        *anomaly_lines,
         "",
         f"Курс USD: {money(row['USD'])}",
         f"Курс EUR: {money(row['EUR'])}",
