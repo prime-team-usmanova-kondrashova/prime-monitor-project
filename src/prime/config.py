@@ -71,6 +71,7 @@ class Settings:
     quality_weeks: int        # сколько прошлых недель брать для сравнения
     # repr=False: токен не печатается, даже если напечатать настройки целиком
     telegram_token: str = field(repr=False)
+    telegram_chat_id: str = field(repr=False)
 
 
 def load_settings() -> Settings:
@@ -89,4 +90,5 @@ def load_settings() -> Settings:
         min_volume_ratio=float(os.getenv("PRIME_MIN_VOLUME_RATIO", DEFAULT_MIN_VOLUME_RATIO)),
         quality_weeks=int(os.getenv("PRIME_QUALITY_WEEKS", DEFAULT_QUALITY_WEEKS)),
         telegram_token=os.getenv("TELEGRAM_TOKEN", ""),
+        telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
     )
