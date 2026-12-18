@@ -37,13 +37,20 @@ def _post(settings: Settings, method: str, **payload) -> None:
     log.info("Telegram: %s выполнен", method)
 
 
-def send_message(settings: Settings, text: str) -> None:
+def send_message(
+    settings: Settings, text: str, *, reply_markup: dict | None = None,
+) -> None:
     if not 1 <= len(text) <= 4096:
         raise TelegramError("Длина сообщения Telegram должна быть от 1 до 4096 символов")
-    _post(settings, "sendMessage", json={
+    payload = {
         "chat_id": settings.telegram_chat_id,
         "text": text,
-    })
+    }
+
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    _post(settings, "sendMessage", json=payload)
 
 
 def send_photo(settings: Settings, path: Path) -> None:

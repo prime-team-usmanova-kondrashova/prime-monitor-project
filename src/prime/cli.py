@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 
-from prime import backfill, report, replay, storage, telegram
+from prime import backfill, bot, report, replay, storage, telegram
 from prime.config import load_settings
 from prime.logging_setup import setup_logging
 
@@ -185,6 +185,10 @@ def main() -> None:
         default=7,
         help="Количество последних дат")
 
+    commands.add_parser(
+        "bot",
+        help="Запустить интерактивного Telegram-бота")
+
     args = parser.parse_args()
 
     #подключаем настройки и журнал
@@ -212,6 +216,12 @@ def main() -> None:
 
         elif args.command == "show":
             show_results(settings, args.last)
+
+        elif args.command == "bot":
+            try:
+                bot.run_bot(settings)
+            except KeyboardInterrupt:
+                print("Бот остановлен.")
 
         log.info("Запуск успешно завершен")
 
