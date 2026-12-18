@@ -1,8 +1,9 @@
-"""Уведомление о сбое replay: текст сообщения."""
+"""Уведомление о сбое replay: текст сообщения и связь с telegram.py."""
 
+import inspect
 from datetime import date
 
-from prime import notify
+from prime import notify, telegram
 
 
 def test_failure_message_has_last_day_and_log_tail(tmp_path):
@@ -16,3 +17,10 @@ def test_failure_message_has_last_day_and_log_tail(tmp_path):
 def test_failure_message_without_log(tmp_path):
     text = notify.failure_message(tmp_path / "нет.log", None)
     assert "ещё не было" in text and len(text) <= 4000
+
+
+def test_telegram_interface_for_notify():
+    """notify.py вызывает send_message(settings, text) и ловит TelegramError."""
+    params = list(inspect.signature(telegram.send_message).parameters)
+    assert params[:2] == ["settings", "text"]
+    assert issubclass(telegram.TelegramError, Exception)

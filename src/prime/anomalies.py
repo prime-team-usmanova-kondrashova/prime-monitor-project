@@ -119,3 +119,76 @@ def evaluate(history: pd.DataFrame | None, day: date, data_ok: bool = True) -> l
         else:
             results.append({**outcome, "rule": name, "evaluated": True, "fired": True})
     return results
+
+
+# --- Отклонения выручки и среднего платежа ----------------------------
+
+# Пороги откалиброваны на исторических данных.
+AVG_PAYMENT_MAX_DEVIATION = 0.05
+REVENUE_MAX_DEVIATION = 0.10
+
+
+def _rule_deviation(
+    history: pd.DataFrame, day: date, metric: str,
+    threshold: float, label: str, hint: str,
+) -> dict | str | None:
+    """Проверить отклонение от медианы того же дня недели."""
+
+    if metric not in history.columns:
+        return SKIP
+
+    result = compare(history, day, metric)
+
+    if result is None:
+        return SKIP
+
+    value, base, ratio = result
+
+    if base <= 0:
+        return SKIP
+
+    if 1 - threshold <= ratio <= 1 + threshold:
+        return None
+
+    delta = ratio - 1
+
+    return {
+        "rule": f"{metric}_deviation",
+        "metric": metric,
+        "value": value,
+        "baseline": base,
+        "change": round(ratio, 4),
+        "message": (
+            f"{label} за {day:%d.%m}: {value:,.2f} ₽ против "
+            f"{base:,.2f} ₽ в обычный день недели ({delta:+.1%})"
+        ),
+        "hint": hint,
+    }
+
+
+def rule_avg_payment_deviation(
+    history: pd.DataFrame, day: date,
+) -> dict | str | None:
+    """Отклонение среднего платежа более чем на 5%."""
+    return _rule_deviation(
+        history, day, "avg_payment",
+        AVG_PAYMENT_MAX_DEVIATION, "Средний платёж",
+        "Проверить цены тарифов и распределение платежей по тарифам.",
+    )
+
+
+def rule_revenue_deviation(
+    history: pd.DataFrame, day: date,
+) -> dict | str | None:
+    """Отклонение выручки более чем на 10%."""
+    return _rule_deviation(
+        history, day, "revenue",
+        REVENUE_MAX_DEVIATION, "Выручка",
+        "Проверить количество успешных платежей и средний платёж.",
+    )
+
+
+RULES.extend([
+    rule_avg_payment_deviation,
+    rule_revenue_deviation,
+])

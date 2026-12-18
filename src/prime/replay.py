@@ -35,7 +35,9 @@ def run_replay(fail: bool = False) -> dict:
         row,
         mark_done=True,
         fail=fail,
-        checks=row.get("checks"), )
+        checks=row.get("checks"),
+        anomalies=row.get("anomalies"),
+    )
     log.info("Дата %s сохранена и отмечена как обработанная", report_date)
 
     return row
