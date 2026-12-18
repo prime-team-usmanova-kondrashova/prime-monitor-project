@@ -70,6 +70,26 @@ def run_backfill(start: date, end: date) -> None:
         raise RuntimeError(f"backfill: {len(result['failed'])} дат с ошибкой")
 
 
+def send_new_alerts(row: dict, settings) -> None:
+    """Отправить тревоги только в начале нового инцидента."""
+
+    for alert in storage.new_alerts(
+        settings.storage_file, row["day"]
+    ):
+        telegram.send_alert(settings, alert)
+
+        storage.mark_notified(
+            settings.storage_file,
+            row["day"],
+            alert["rule"],
+        )
+
+        log.info(
+            "Тревога отправлена: %s за %s",
+            alert["rule"], row["day"],
+        )
+
+
 def output_report(row: dict, args, settings) -> None:
     text = report.format_report(row)
     print(text)
@@ -80,6 +100,14 @@ def output_report(row: dict, args, settings) -> None:
         log.info("Отчёт сохранён в %s", args.output)
 
     if args.send:
+        if args.command == "report":
+            storage.save_day(
+                settings.storage_file,
+                row,
+                checks=row.get("checks"),
+                anomalies=row.get("anomalies"),
+            )
+
         message = "\n".join(
             line for line in text.splitlines()
             if not line.startswith("Каскадная диаграмма:")
@@ -87,6 +115,8 @@ def output_report(row: dict, args, settings) -> None:
         telegram.send_message(settings, message)
         if row.get("waterfall_path"):
             telegram.send_photo(settings, Path(row["waterfall_path"]))
+
+        send_new_alerts(row, settings)
 
 
 def main() -> None:
