@@ -42,6 +42,20 @@ create table if not exists checks (
     message     text not null,      -- текст для отчёта
     primary key (report_date, name)
 );
+
+create table if not exists anomalies (
+    day        text not null,       -- день событий, ГГГГ-ММ-ДД
+    rule       text not null,       -- имя правила
+    evaluated  integer not null,    -- 1 правило проверило день, 0 пропустило
+    fired      integer not null,    -- 1 сработало
+    value      real,
+    baseline   real,
+    change     real,
+    message    text,
+    hint       text,
+    notified   integer not null default 0,   -- 1 уведомление уже отправлено
+    primary key (day, rule)
+);
 """
 
 REPLAY_KEY = "replay_last_done"
@@ -60,7 +74,7 @@ def connect(path: Path) -> sqlite3.Connection:
 # --- Запись дня ----------------------------------------------------------------
 
 def save_day(path: Path, row: dict, mark_done: bool = False, fail: bool = False,
-             checks: list[dict] | None = None) -> None:
+             checks: list[dict] | None = None, anomalies: list[dict] | None = None) -> None:
     """Записать строку отчёта. Строка за ту же дату отчёта заменяется.
 
     mark_done=True — в той же транзакции запомнить дату как обработанную (для replay).
@@ -68,6 +82,8 @@ def save_day(path: Path, row: dict, mark_done: bool = False, fail: bool = False,
     откат уберёт и строку, и отметку.
     checks — результаты проверок качества из checks.run_checks; пишутся
     в той же транзакции и заменяют прежние результаты за эту дату.
+    anomalies — результаты правил из anomalies.evaluate за день row["day"];
+    тоже в той же транзакции.
     """
     with closing(connect(path)) as conn:
         with conn:  # транзакция: выход без ошибки → commit, с ошибкой → rollback
@@ -78,6 +94,8 @@ def save_day(path: Path, row: dict, mark_done: bool = False, fail: bool = False,
             )
             if checks is not None:
                 _write_checks(conn, row["report_date"], checks)
+            if anomalies is not None:
+                _write_anomalies(conn, row["day"], anomalies)
             if fail:
                 raise RuntimeError("Учебный сбой: строка записана, транзакция не завершена")
             if mark_done:
@@ -98,6 +116,24 @@ def _write_checks(conn: sqlite3.Connection, report_date: str, checks: list[dict]
           json.dumps(c["threshold"], ensure_ascii=False),
           c["message"]) for c in checks],
     )
+
+
+def _write_anomalies(conn: sqlite3.Connection, day: str, results: list[dict]) -> None:
+    """Заменить результаты правил аномалий за день (внутри открытой транзакции).
+
+    Отметку «уведомление отправлено» сохраняем: пересчёт дня не должен
+    отправить ту же тревогу второй раз.
+    """
+    sent = {rule for (rule,) in conn.execute(
+        "select rule from anomalies where day = ? and notified = 1", (day,))}
+    conn.execute("delete from anomalies where day = ?", (day,))
+    conn.executemany(
+        "insert into anomalies (day, rule, evaluated, fired, value, baseline, change, message, hint, notified) "
+        "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(day, r["rule"], int(r["evaluated"]), int(r["fired"]), r.get("value"), r.get("baseline"),
+          r.get("change"), r.get("message"), r.get("hint"), int(r["rule"] in sent)) for r in results],
+    )
+
 # --- Чтение --------------------------------------------------------------------
 
 def last_done(path: Path) -> date | None:
@@ -130,3 +166,51 @@ def load_checks(path: Path) -> pd.DataFrame:
     table["value"] = table["value"].map(json.loads)
     table["threshold"] = table["threshold"].map(json.loads)
     return table
+
+# --- Аномалии и защита от повторов ---------------------------------------------
+
+def new_alerts(path: Path, day: str) -> list[dict]:
+    """Тревоги за день, о которых нужно уведомить: начало нового инцидента, ещё не отправленное.
+
+    Инцидент — подряд идущие проверенные дни, когда правило срабатывало.
+    Тревога новая, если в предыдущий ПРОВЕРЕННЫЙ день это правило не срабатывало
+    (или проверенных дней раньше нет). Дни, когда правило не проверяло данные
+    (плохое качество, мало истории), пропускаем: инцидент через них не закрывается.
+    Новизну считаем по истории, а отправленные отмечаем через mark_notified,
+    поэтому пересчёт дня не даёт повторного уведомления.
+    """
+    if not path.exists():
+        return []
+    with closing(connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        fired = conn.execute("select * from anomalies where day = ? and fired = 1 and notified = 0",
+                             (day,)).fetchall()
+        result = []
+        for alert in fired:
+            before = conn.execute(
+                "select fired from anomalies where rule = ? and day < ? and evaluated = 1 "
+                "order by day desc limit 1", (alert["rule"], day)).fetchone()
+            if before is None or before["fired"] == 0:
+                result.append(dict(alert))
+    return result
+
+
+def mark_notified(path: Path, day: str, rule: str) -> None:
+    """Отметить, что уведомление о тревоге отправлено."""
+    with closing(connect(path)) as conn:
+        with conn:
+            conn.execute("update anomalies set notified = 1 where day = ? and rule = ?", (day, rule))
+
+
+def load_anomalies(path: Path) -> pd.DataFrame:
+    """История срабатываний для дашборда: день, правило, сообщение и начало ли инцидента."""
+    if not path.exists():
+        return pd.DataFrame()
+    with closing(connect(path)) as conn:
+        table = pd.read_sql("select * from anomalies order by rule, day", conn)
+    if table.empty:
+        return table
+    checked = table[table["evaluated"] == 1].copy()
+    checked["new"] = checked["fired"].eq(1) & ~checked.groupby("rule")["fired"].shift().eq(1)
+    return (checked[checked["fired"] == 1].drop(columns=["evaluated", "fired", "notified"])
+            .reset_index(drop=True))

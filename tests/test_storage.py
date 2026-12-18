@@ -103,3 +103,50 @@ def test_backfill_with_only_open_subscriptions(tmp_path, monkeypatch):
     table = storage.load_daily(data_dir / "prime.sqlite")
     assert table.loc[0, "active_subscriptions"] == 1
     assert table.loc[0, "ended_subscriptions"] == 0
+
+
+def save(db, day, fired=False, evaluated=True):
+    """Сохранить отчёт за день с результатом правила отмен."""
+    result = {"rule": "cancellations_spike", "evaluated": evaluated, "fired": fired}
+    if fired:
+        result |= {"value": 14000.0, "baseline": 250.0, "change": 56.0,
+                   "message": f"Отмены за {day}", "hint": "Проверить причины"}
+    report_date = (date.fromisoformat(day) + __import__("datetime").timedelta(days=1)).isoformat()
+    storage.save_day(db, {"report_date": report_date, "day": day}, anomalies=[result])
+
+
+def test_one_event_one_alert(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    save(db, "2026-08-21")
+    save(db, "2026-08-22", fired=True)
+    save(db, "2026-08-23", fired=True)
+    assert [a["day"] for a in storage.new_alerts(db, "2026-08-22")] == ["2026-08-22"]
+    assert storage.new_alerts(db, "2026-08-23") == []          # то же событие — без повтора
+
+
+def test_bad_data_day_does_not_close_incident(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    save(db, "2026-08-22", fired=True)
+    save(db, "2026-08-23", evaluated=False)                     # плохие данные: правило пропущено
+    save(db, "2026-08-24", fired=True)
+    assert storage.new_alerts(db, "2026-08-24") == []          # инцидент продолжается
+
+
+def test_normal_day_closes_incident(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    save(db, "2026-08-22", fired=True)
+    save(db, "2026-08-23")                                      # норма — инцидент закрыт
+    save(db, "2026-08-24", fired=True)
+    assert len(storage.new_alerts(db, "2026-08-24")) == 1      # новое событие — новая тревога
+
+
+def test_rerun_gives_no_second_alert(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    save(db, "2026-08-21")
+    save(db, "2026-08-22", fired=True)
+    assert len(storage.new_alerts(db, "2026-08-22")) == 1
+    storage.mark_notified(db, "2026-08-22", "cancellations_spike")   # уведомление ушло
+    save(db, "2026-08-22", fired=True)                          # пересчёт того же дня
+    assert storage.new_alerts(db, "2026-08-22") == []          # второй раз не отправляем
+    history = storage.load_anomalies(db)
+    assert list(history["new"]) == [True]
