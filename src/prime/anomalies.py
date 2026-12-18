@@ -10,9 +10,10 @@
 пороги подобраны по всей истории (scripts/calibrate_anomalies.py и
 scripts/check_thresholds.py): в обычные дни ни одно правило не срабатывает.
 
-Каждое правило — функция rule_<имя>(history, day) -> dict | None:
+Каждое правило — функция rule_<имя>(history, day) -> dict | None | SKIP:
     history — data.daily_history минимум за WEEKS недель до day включительно;
-    None    — всё в норме;
+    None    — проверили, всё в норме;
+    SKIP    — проверить нельзя (мало истории): состояние инцидента не меняется;
     dict    — тревога: rule, metric, value, baseline, change, message, hint.
 
 Аномалии ищем только на достоверных данных: если проверки качества не прошли,
@@ -33,6 +34,10 @@ MIN_HISTORY = 2       # меньше точек — правило пропус�
 # 22–23.08.2026 — в 55 раз больше нормы. Других срабатываний в истории нет.
 CANCELLATIONS_MAX_RATIO = 2.0
 
+
+# Правило не смогло проверить день (мало истории). Отличаем от «всё в норме»:
+# пропущенный день не закрывает инцидент.
+SKIP = "skip"
 
 # --- Общая часть -----------------------------------------------------------------
 
@@ -69,7 +74,7 @@ def rule_cancellations_spike(history: pd.DataFrame, day: date) -> dict | None:
     """Отмен подписок за день больше чем в CANCELLATIONS_MAX_RATIO раза от обычного."""
     result = compare(history, day, "ended_subscriptions")
     if result is None:
-        return None
+        return SKIP
     value, base, ratio = result
     if ratio <= CANCELLATIONS_MAX_RATIO:
         return None
@@ -94,4 +99,23 @@ RULES = [rule_cancellations_spike]
 
 def detect(history: pd.DataFrame, day: date) -> list[dict]:
     """Все сработавшие правила за день (пустой список — день обычный)."""
-    return [alert for rule in RULES if (alert := rule(history, day)) is not None]
+    return [r for r in evaluate(history, day) if r["fired"]]
+
+
+def evaluate(history: pd.DataFrame | None, day: date, data_ok: bool = True) -> list[dict]:
+    """Результат каждого правила за день — для истории и защиты от повторов.
+
+    evaluated=False — правило день не проверяло: данные недостоверны (data_ok=False)
+    или мало истории. fired=True — сработало; тогда в словаре и поля тревоги.
+    """
+    results = []
+    for rule in RULES:
+        name = rule.__name__.removeprefix("rule_")
+        outcome = rule(history, day) if data_ok and history is not None else SKIP
+        if outcome == SKIP:
+            results.append({"rule": name, "evaluated": False, "fired": False})
+        elif outcome is None:
+            results.append({"rule": name, "evaluated": True, "fired": False})
+        else:
+            results.append({**outcome, "rule": name, "evaluated": True, "fired": True})
+    return results

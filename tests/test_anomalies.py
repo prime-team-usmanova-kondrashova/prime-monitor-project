@@ -35,9 +35,17 @@ def test_drop_in_cancellations_is_not_an_alert():
 
 
 def test_too_little_history_is_skipped():
-    assert anomalies.rule_cancellations_spike(history(14215, [250]), DAY) is None
-
+    assert anomalies.rule_cancellations_spike(history(14215, [250]), DAY) == anomalies.SKIP
 
 def test_detect_returns_list():
     assert anomalies.detect(history(300, [250, 260, 255, 265]), DAY) == []
     assert [a["rule"] for a in anomalies.detect(history(14215, [250, 260, 255, 265]), DAY)] == ["cancellations_spike"]
+
+
+def test_evaluate_marks_fired_normal_and_skipped():
+    fired = anomalies.evaluate(history(14215, [250, 260, 255, 265]), DAY)
+    assert fired[0]["evaluated"] and fired[0]["fired"] and "message" in fired[0]
+    normal = anomalies.evaluate(history(300, [250, 260, 255, 265]), DAY)
+    assert normal[0]["evaluated"] and not normal[0]["fired"]
+    bad_data = anomalies.evaluate(history(14215, [250, 260, 255, 265]), DAY, data_ok=False)
+    assert not bad_data[0]["evaluated"]
