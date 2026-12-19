@@ -7,7 +7,8 @@ from prime import cli, replay, report, storage, telegram
 
 
 @pytest.fixture
-def settings(tmp_path):
+def settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "FALLBACK_DIR", tmp_path / "out")
     return SimpleNamespace(
         storage_file=tmp_path / "prime.sqlite",
         replay_start=date(2026, 8, 23),
@@ -164,6 +165,35 @@ def test_replay_saves_anomalies(settings, monkeypatch):
         settings.storage_file
     ) == date(2026, 8, 23)
 
+    assert len(storage.new_alerts(
+        settings.storage_file, row["day"]
+    )) == 1
+
+
+@pytest.mark.parametrize("stage", [
+    "send_message",
+    "send_photo",
+    "send_alert",
+])
+def test_telegram_failure_saves_report(
+    settings, sent, monkeypatch, caplog, tmp_path, stage,
+):
+    def fail(*args):
+        raise telegram.TelegramError("Учебный сетевой сбой")
+
+    row = make_row(date(2026, 8, 22))
+    row["waterfall_path"] = str(tmp_path / "chart.png")
+
+    monkeypatch.setattr(telegram, "send_photo", lambda *args: None)
+    monkeypatch.setattr(telegram, stage, fail)
+
+    with pytest.raises(telegram.TelegramError):
+        send_report(settings, row)
+
+    fallback = cli.FALLBACK_DIR / "unsent-2026-08-23.txt"
+
+    assert fallback.read_text(encoding="utf-8") == "Тестовый отчёт\n"
+    assert "Отчёт сохранён" in caplog.text
     assert len(storage.new_alerts(
         settings.storage_file, row["day"]
     )) == 1
