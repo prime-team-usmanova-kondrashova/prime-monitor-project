@@ -137,6 +137,17 @@ def parse_date(text: str) -> date:
 
 def send_factors(settings: Settings, report_date: date) -> None:
     row = report.build_day(report_date)
+
+    if row.get("quality_ok") is False or row.get("weekly_quality_ok") is False:
+        reason = row.get("weekly_quality_message") or (
+            "Ежедневные проверки качества не пройдены"
+        )
+        telegram.send_message(
+            settings,
+            f"⚠ Факторный анализ недоступен: {reason}.",
+        )
+        return
+
     result = row.get("revenue_factors")
 
     if result is None:
@@ -158,8 +169,6 @@ def send_factors(settings: Settings, report_date: date) -> None:
         f"Общее изменение: {result['change']:+,.2f} ₽"
     )
 
-    if row.get("quality_ok") is False or row.get("weekly_quality_ok") is False:
-        text += "\n\n⚠ Показатели требуют проверки качества данных."
 
     telegram.send_message(settings, text)
 

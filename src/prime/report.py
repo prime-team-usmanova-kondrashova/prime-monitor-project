@@ -25,6 +25,7 @@ def missing_day(report_date: date, day: date) -> dict:
         "day": day.isoformat(),
         "missing_data": True,
         "quality_ok": False,
+        "weekly_quality_ok": False,
         "anomalies": anomalies.evaluate(None, day, data_ok=False),
         "checks": [{
             "name": "payments_exist",
@@ -71,9 +72,20 @@ def build_day(report_date: date) -> dict:
         settings,
         previous_start - timedelta(days=1),
         report_date)
+    daily_counts = data.daily_payment_counts(
+        settings,
+        min(previous_start, day - timedelta(weeks=settings.quality_weeks)),
+        day,
+    )
+    weekly_quality_ok = checks.weekly_quality_ok(daily_counts, day)
+    weekly_quality_message = (
+        checks.check_weekly_completeness(daily_counts, day)["message"]
+        if not weekly_quality_ok else None
+    )
+
     quality_checks = checks.run_checks(
         payments, subscriptions, day,
-        daily_counts=data.daily_payment_counts(settings, day - timedelta(weeks=settings.quality_weeks), day),
+        daily_counts=daily_counts,
         duplicates=data.count_duplicate_payments(settings, day),
         check_duplicates=True)
 
@@ -94,10 +106,14 @@ def build_day(report_date: date) -> dict:
     )
 
     #сравниваем две недели
-    weeks = metrics.compare_weeks(payments, subscriptions, day)
-    factor_result = factors.decompose_revenue(
-        weeks["previous"], weeks["current"]
-    )
+    weeks = None
+    factor_result = None
+
+    if quality_ok and weekly_quality_ok:
+        weeks = metrics.compare_weeks(payments, subscriptions, day)
+        factor_result = factors.decompose_revenue(
+            weeks["previous"], weeks["current"]
+        )
 
     waterfall_path = None
     if factor_result is not None:
@@ -130,6 +146,8 @@ def build_day(report_date: date) -> dict:
         "holiday": holiday or None,
         "holidays_ok": holiday is not False,
         "quality_ok": quality_ok,
+        "weekly_quality_ok": weekly_quality_ok,
+        "weekly_quality_message": weekly_quality_message,
         "anomalies": anomaly_results,
         "checks": quality_checks,
         "weekly_metrics": weeks,
@@ -209,7 +227,22 @@ def format_report(row: dict) -> str:
     weekly_lines = []
     weeks = row.get("weekly_metrics")
 
-    if weeks:
+    weekly_unreliable = (
+        row.get("weekly_quality_ok") is False
+        or row.get("quality_ok") is False
+    )
+
+    if weekly_unreliable:
+        reason = row.get("weekly_quality_message") or (
+            "Ежедневные проверки качества не пройдены"
+        )
+        weekly_lines = [
+            "",
+            f"⚠ Недельное сравнение и факторный анализ недостоверны: {reason}.",
+            "Показатели за 7 дней могут быть неполными.",
+        ]
+
+    elif weeks:
         previous = weeks["previous"]
         current = weeks["current"]
         changes = weeks["changes"]
@@ -235,7 +268,7 @@ def format_report(row: dict) -> str:
     factor_lines = []
     result = row.get("revenue_factors")
 
-    if result is not None:
+    if result is not None and not weekly_unreliable:
         effects = result["effects"]
         factor_lines = [
             "",
@@ -246,7 +279,7 @@ def format_report(row: dict) -> str:
             f"Общее изменение: {result['change']:+,.2f} ₽",
             f"Каскадная диаграмма: {row.get('waterfall_path')}",
         ]
-    elif weeks:
+    elif weeks and not weekly_unreliable:
         factor_lines = [
             "",
             "Факторный анализ: недостаточно данных для разложения",
