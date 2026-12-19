@@ -125,6 +125,38 @@ def evaluate(history: pd.DataFrame | None, day: date, data_ok: bool = True) -> l
     return results
 
 
+# --- Каналы привлечения при всплеске отмен ----------------------------------------
+
+def describe_channels(today: pd.DataFrame, usual: pd.DataFrame, top: int = 3) -> str:
+    """Какие каналы дали отмены за день и какая у них обычная доля.
+
+    today и usual — таблицы channel, ended (data.cancellations_by_channel)
+    за день и за 4 недели до него.
+    """
+    total = int(today["ended"].sum()) if not today.empty else 0
+    if total == 0:
+        return ""
+    usual_total = int(usual["ended"].sum()) if not usual.empty else 0
+    usual_share = (dict(zip(usual["channel"], usual["ended"] / usual_total))
+                   if usual_total else {})
+    parts = []
+    for channel, ended in today.nlargest(top, "ended")[["channel", "ended"]].itertuples(index=False):
+        normal = usual_share.get(channel)
+        tail = f", обычно {normal:.0%}" if normal is not None else ""
+        parts.append(f"{channel} — {ended / total:.0%} ({_number(ended)}{tail})")
+    return "По каналам привлечения: " + "; ".join(parts)
+
+
+def add_cancellation_channels(results: list[dict], today: pd.DataFrame,
+                              usual: pd.DataFrame) -> list[dict]:
+    """Дописать к тревоге об отменах, с какими каналами связан всплеск."""
+    text = describe_channels(today, usual)
+    for result in results:
+        if result["rule"] == "cancellations_spike" and result.get("fired") and text:
+            result["message"] = f"{result['message']}. {text}"
+    return results
+
+
 # --- Отклонения выручки и среднего платежа ----------------------------
 
 # Пороги откалиброваны на исторических данных.

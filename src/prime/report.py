@@ -104,6 +104,14 @@ def build_day(report_date: date) -> dict:
     anomaly_results = anomalies.evaluate(
         history, day, data_ok=quality_ok
     )
+    #при всплеске отмен показываем, с какими каналами привлечения он связан
+    if any(r["rule"] == "cancellations_spike" and r["fired"] for r in anomaly_results):
+        anomaly_results = anomalies.add_cancellation_channels(
+            anomaly_results,
+            data.cancellations_by_channel(settings, day, day),
+            data.cancellations_by_channel(
+                settings, day - timedelta(weeks=anomalies.WEEKS), day - timedelta(days=1)),
+        )
 
     #сравниваем две недели
     weeks = None
