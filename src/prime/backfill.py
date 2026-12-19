@@ -32,7 +32,12 @@ def run_backfill(start: date, end: date) -> dict:
     while report_date <= end:
         try:
             row = report.build_day(report_date)
-            storage.save_day(settings.storage_file, row, checks=row.get("checks"))
+            storage.save_day(
+                settings.storage_file,
+                row,
+                checks=row.get("checks"),
+                anomalies=row.get("anomalies"),
+            )
             done.append(report_date)
             log.info("backfill: %s сохранён", report_date)
         except report.NoDataError as error:
