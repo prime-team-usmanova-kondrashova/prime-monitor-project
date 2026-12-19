@@ -190,7 +190,7 @@ def test_incident_started_before_period(tmp_path):
     log = dashboard_data.anomaly_log(db, date(2026, 8, 24), date(2026, 8, 24))
     assert list(log["Статус"]) == ["Продолжается"]
     events = dashboard_data.incidents(db, date(2026, 8, 24), date(2026, 8, 24))
-    assert events.loc[0, "Тревога"] == "начался до периода"
+    assert events.loc[0, "Начало инцидента"] == "До выбранного периода"
 
 
 def test_anomaly_log_empty(tmp_path):
