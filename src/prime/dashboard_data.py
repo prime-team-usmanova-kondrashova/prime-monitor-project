@@ -172,8 +172,12 @@ def revenue_factors(path: Path, report_date: date) -> dict | None:
 # Те же правила, что в anomalies.py: медиана того же дня недели за 4 недели
 # и допустимое отношение к ней. low/high — границы отношения (None — без границы).
 CORRIDORS = {
-    "revenue_day": {"label": "Выручка за день, ₽", "low": 0.90, "high": 1.10},
-    "avg_payment": {"label": "Средний платёж, ₽", "low": 0.95, "high": 1.05},
+    "revenue_day": {"label": "Выручка за день, ₽",
+                    "low": 1 - anomalies.REVENUE_MAX_DEVIATION,
+                    "high": 1 + anomalies.REVENUE_MAX_DEVIATION},
+    "avg_payment": {"label": "Средний платёж, ₽",
+                    "low": 1 - anomalies.AVG_PAYMENT_MAX_DEVIATION,
+                    "high": 1 + anomalies.AVG_PAYMENT_MAX_DEVIATION},
     "ended_subscriptions": {"label": "Отмены подписок за день", "low": None,
                             "high": anomalies.CANCELLATIONS_MAX_RATIO},
 }
@@ -287,5 +291,62 @@ def week_comparison(path: Path, report_date: date) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# --- История аномалий ------------------------------------------------------------
+
+RULE_LABELS = {
+    "cancellations_spike": "Всплеск отмен подписок",
+    "revenue_deviation": "Отклонение выручки",
+    "avg_payment_deviation": "Отклонение среднего платежа",
+}
+
+
+def _fired_in_period(path: Path, start: date, end: date) -> pd.DataFrame:
+    """Срабатывания правил за дни событий периода (день события = дата отчёта − 1).
+
+    Номер инцидента считаем по всей истории, а не только по периоду: если
+    инцидент начался раньше периода, первый день в периоде — «продолжается».
+    """
+    table = storage.load_anomalies(path)
+    if table.empty:
+        return table
+    table = table.sort_values(["rule", "day"]).copy()
+    table["incident"] = table.groupby("rule")["new"].cumsum()
+    table["day"] = pd.to_datetime(table["day"]).dt.date
+    first, last = start - timedelta(days=1), end - timedelta(days=1)
+    return table[(table["day"] >= first) & (table["day"] <= last)]
+
+
+def anomaly_log(path: Path, start: date, end: date) -> pd.DataFrame:
+    """Все дни, когда сработало правило: новые инциденты и их продолжение."""
+    table = _fired_in_period(path, start, end)
+    if table.empty:
+        return pd.DataFrame()
+    return pd.DataFrame({
+        "День": table["day"],
+        "Правило": table["rule"].map(RULE_LABELS).fillna(table["rule"]),
+        "Статус": table["new"].map({True: "Новый инцидент", False: "Продолжается"}),
+        "Что произошло": table["message"],
+        "Что проверить": table["hint"],
+    }).sort_values("День", ascending=False).reset_index(drop=True)
+
+
+def incidents(path: Path, start: date, end: date) -> pd.DataFrame:
+    """Инциденты: подряд идущие дни срабатывания одного правила — одна строка."""
+    table = _fired_in_period(path, start, end)
+    if table.empty:
+        return pd.DataFrame()
+    grouped = (table.groupby(["rule", "incident"])
+               .agg(begin=("day", "min"), finish=("day", "max"), days=("day", "size"),
+                    started_here=("new", "any"))
+               .reset_index()
+               .sort_values("begin", ascending=False))
+    return pd.DataFrame({
+        "Правило": grouped["rule"].map(RULE_LABELS).fillna(grouped["rule"]),
+        "Начало": grouped["begin"],
+        "Конец": grouped["finish"],
+        "Дней": grouped["days"],
+        "Тревога": grouped["started_here"].map({True: "отправлена в начале",
+                                                False: "начался до периода"}),
+    }).reset_index(drop=True)
 
 
