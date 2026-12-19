@@ -1,0 +1,11 @@
+# Уведомление о неудачном запуске replay: сообщение в Telegram с концом журнала.
+# Запускается автоматически из prime-replay.service (OnFailure=).
+
+[Unit]
+Description=PRIME: уведомление о сбое replay
+
+[Service]
+Type=oneshot
+User=prime
+WorkingDirectory=/home/prime/prime-monitor
+ExecStart=/home/prime/.local/bin/uv run python -m prime.notify
