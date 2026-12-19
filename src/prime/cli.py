@@ -9,10 +9,11 @@ from pathlib import Path
 
 
 from prime import backfill, bot, report, replay, storage, telegram
-from prime.config import load_settings
+from prime.config import ROOT, load_settings
 from prime.logging_setup import setup_logging
 
 log = logging.getLogger("prime")
+FALLBACK_DIR = ROOT / "out"
 
 
 def show_status(settings) -> None:
@@ -112,11 +113,28 @@ def output_report(row: dict, args, settings) -> None:
             line for line in text.splitlines()
             if not line.startswith("Каскадная диаграмма:")
         )
-        telegram.send_message(settings, message)
-        if row.get("waterfall_path"):
-            telegram.send_photo(settings, Path(row["waterfall_path"]))
+        try:
+            telegram.send_message(settings, message)
+            if row.get("waterfall_path"):
+                telegram.send_photo(settings, Path(row["waterfall_path"]))
 
-        send_new_alerts(row, settings)
+            send_new_alerts(row, settings)
+
+        except (telegram.TelegramError, OSError):
+            fallback = FALLBACK_DIR / f"unsent-{row['report_date']}.txt"
+
+            try:
+                fallback.parent.mkdir(parents=True, exist_ok=True)
+                fallback.write_text(text + "\n", encoding="utf-8")
+            except OSError:
+                log.exception("Не удалось сохранить запасной отчёт")
+            else:
+                log.error(
+                    "Отправка в Telegram не завершена. Отчёт сохранён в %s",
+                    fallback,
+                )
+
+            raise
 
 
 def main() -> None:
