@@ -121,3 +121,29 @@ def test_all_three_rules_are_evaluated():
 
     skipped = anomalies.evaluate(h, DAY, data_ok=False)
     assert not any(r["evaluated"] for r in skipped)
+
+
+# --- Каналы при всплеске отмен ----------------------------------------------------
+
+def channels(**counts):
+    return pd.DataFrame({"channel": list(counts), "ended": list(counts.values())})
+
+
+def test_describe_channels_shows_top_channel_and_usual_share():
+    today = channels(partner_telecom=13000, organic=600, **{"без канала": 367})
+    usual = channels(partner_telecom=2000, organic=5000, **{"без канала": 1000})
+    text = anomalies.describe_channels(today, usual)
+    assert text.startswith("По каналам привлечения: partner_telecom — 93% (13 000, обычно 25%)")
+    assert "без канала" in text
+
+
+def test_add_channels_only_to_fired_cancellations():
+    results = [{"rule": "cancellations_spike", "fired": True, "message": "Отмен много"},
+               {"rule": "revenue_deviation", "fired": True, "message": "Выручка"}]
+    anomalies.add_cancellation_channels(results, channels(partner_telecom=10), channels())
+    assert "partner_telecom — 100%" in results[0]["message"]
+    assert results[1]["message"] == "Выручка"
+
+
+def test_describe_channels_empty_day():
+    assert anomalies.describe_channels(channels(), channels()) == ""

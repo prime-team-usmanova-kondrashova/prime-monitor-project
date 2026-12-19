@@ -123,6 +123,21 @@ def _read_csv(settings: Settings, name: str, dates: list[str]) -> pd.DataFrame:
     return _to_utc(table, *dates)
 
 
+# Отмены по каналу привлечения владельца подписки. Пустой канал — явная
+# категория «без канала»: иначе group by потеряет эти подписки и сумма
+# по каналам не сойдётся с общим числом отмен.
+SQL_CANCELLATIONS_BY_CHANNEL = """
+select coalesce(nullif(c.acquisition_channel, ''), 'без канала') as channel,
+       count(*) as ended
+from prime.subscriptions s
+left join prime.clients c on c.client_id = s.owner_client_id
+where s.ended_at >= :start
+  and s.ended_at < :end
+group by 1
+order by ended desc
+"""
+
+
 # --- функции для отчёта ------------------------------------------------------
 
 def load_payments(settings: Settings, start: date, end: date) -> pd.DataFrame:
@@ -253,3 +268,18 @@ def daily_history(settings: Settings, start: date, end: date) -> pd.DataFrame:
     table["avg_payment"] = (table["revenue"] / table["payments"]).where(table["payments"] > 0)
     log.info("История метрик %s..%s: %d дн.", start, end, len(table))
     return table[HISTORY_COLUMNS]
+
+
+def cancellations_by_channel(settings: Settings, start: date, end: date) -> pd.DataFrame:
+    """Отмены подписок по каналу привлечения с start по end включительно: channel, ended.
+
+    Нужна только при всплеске отмен, чтобы показать, с каким каналом он связан.
+    """
+    if settings.source != "db":
+        log.info("Каналы отмен есть только в базе, в снимке CSV их нет")
+        return pd.DataFrame(columns=["channel", "ended"])
+    table = _query(SQL_CANCELLATIONS_BY_CHANNEL, {"start": _midnight_utc(start),
+                                                  "end": _midnight_utc(end + timedelta(days=1))})
+    table["ended"] = table["ended"].astype(int)
+    log.info("Отмены по каналам %s..%s: %d каналов", start, end, len(table))
+    return table
