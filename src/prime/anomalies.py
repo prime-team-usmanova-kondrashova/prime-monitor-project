@@ -24,6 +24,8 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from prime.config import load_settings
+
 # --- Пороги ----------------------------------------------------------------------
 
 WEEKS = 4             # сколько прошлых недель сравниваем
@@ -32,7 +34,9 @@ MIN_HISTORY = 2       # меньше точек — правило пропус�
 # Отмены подписок: обычно 0,84–1,23 от медианы (1–99 % дней за 2025–2026).
 # Порог 2× почти вдвое выше самого «шумного» обычного дня; массовые отмены
 # 22–23.08.2026 — в 55 раз больше нормы. Других срабатываний в истории нет.
-CANCELLATIONS_MAX_RATIO = 2.0
+# Настройки читаются при запуске процесса.
+_thresholds = load_settings()
+CANCELLATIONS_MAX_RATIO = _thresholds.cancellations_max_ratio
 
 
 # Правило не смогло проверить день (мало истории). Отличаем от «всё в норме»:
@@ -124,8 +128,9 @@ def evaluate(history: pd.DataFrame | None, day: date, data_ok: bool = True) -> l
 # --- Отклонения выручки и среднего платежа ----------------------------
 
 # Пороги откалиброваны на исторических данных.
-AVG_PAYMENT_MAX_DEVIATION = 0.05
-REVENUE_MAX_DEVIATION = 0.10
+AVG_PAYMENT_MAX_DEVIATION = _thresholds.avg_payment_max_deviation
+REVENUE_MAX_DEVIATION = _thresholds.revenue_max_deviation
+del _thresholds
 
 
 def _rule_deviation(
@@ -169,7 +174,7 @@ def _rule_deviation(
 def rule_avg_payment_deviation(
     history: pd.DataFrame, day: date,
 ) -> dict | str | None:
-    """Отклонение среднего платежа более чем на 5%."""
+    """Отклонение среднего платежа выше настроенного порога."""
     return _rule_deviation(
         history, day, "avg_payment",
         AVG_PAYMENT_MAX_DEVIATION, "Средний платёж",
@@ -180,7 +185,7 @@ def rule_avg_payment_deviation(
 def rule_revenue_deviation(
     history: pd.DataFrame, day: date,
 ) -> dict | str | None:
-    """Отклонение выручки более чем на 10%."""
+    """Отклонение выручки выше настроенного порога."""
     return _rule_deviation(
         history, day, "revenue",
         REVENUE_MAX_DEVIATION, "Выручка",

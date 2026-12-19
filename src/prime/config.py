@@ -54,6 +54,20 @@ DEFAULT_MAX_FAILED_SHARE = 0.08
 DEFAULT_MIN_VOLUME_RATIO = 0.7
 DEFAULT_QUALITY_WEEKS = 4
 
+# --- Пороги бизнес-аномалий ----------------------------------------------------
+
+# Пороги подобраны по историческим данным учебной базы.
+# Выручка: отклонение свыше 10 % выявляет существенные изменения бизнеса.
+DEFAULT_REVENUE_MAX_DEVIATION = 0.10
+
+# Средний платёж: обычные отклонения находятся примерно в пределах 1,5 %.
+# Порог 5 % позволяет обнаружить изменение стоимости подписки.
+DEFAULT_AVG_PAYMENT_MAX_DEVIATION = 0.05
+
+# Отмены: превышение обычного уровня более чем вдвое.
+# Порог отделяет массовые отмены от повседневных колебаний.
+DEFAULT_CANCELLATIONS_MAX_RATIO = 2.0
+
 @dataclass(frozen=True)
 class Settings:
     """Настройки мониторинга. Всё, что отличается от машины к машине, — в .env."""
@@ -72,6 +86,9 @@ class Settings:
     # repr=False: токен не печатается, даже если напечатать настройки целиком
     telegram_token: str = field(repr=False)
     telegram_chat_id: str = field(repr=False)
+    revenue_max_deviation: float = DEFAULT_REVENUE_MAX_DEVIATION
+    avg_payment_max_deviation: float = DEFAULT_AVG_PAYMENT_MAX_DEVIATION
+    cancellations_max_ratio: float = DEFAULT_CANCELLATIONS_MAX_RATIO
 
 
 def load_settings() -> Settings:
@@ -91,4 +108,10 @@ def load_settings() -> Settings:
         quality_weeks=int(os.getenv("PRIME_QUALITY_WEEKS", DEFAULT_QUALITY_WEEKS)),
         telegram_token=os.getenv("TELEGRAM_TOKEN", ""),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
+        revenue_max_deviation=float(os.getenv(
+            "PRIME_REVENUE_MAX_DEVIATION", DEFAULT_REVENUE_MAX_DEVIATION)),
+        avg_payment_max_deviation=float(os.getenv(
+            "PRIME_AVG_PAYMENT_MAX_DEVIATION", DEFAULT_AVG_PAYMENT_MAX_DEVIATION)),
+        cancellations_max_ratio=float(os.getenv(
+            "PRIME_CANCELLATIONS_MAX_RATIO", DEFAULT_CANCELLATIONS_MAX_RATIO)),
     )
