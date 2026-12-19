@@ -156,6 +156,27 @@ else:
 
 # --- История аномалий -----------------------------------------------------------
 
+
 st.header("История аномалий")
-st.info("Журнал тревог появится вместе с защитой от повторов (таблица инцидентов). "
-        "Пока дни, когда правила сработали бы, видны красными точками в «Доверительном интервале».")
+st.caption("Бизнес-аномалии по дню событий (дата отчёта − 1). Тревога в Telegram уходит "
+           "один раз, в первый день инцидента; следующие дни того же инцидента помечены "
+           "«Продолжается». Дни с проблемами данных правила не проверяют: они в «Проверках качества».")
+
+log_table = dashboard_data.anomaly_log(db, start, end)
+if log_table.empty:
+    st.success("За выбранный период бизнес-аномалий нет.")
+else:
+    all_rules = sorted(log_table["Правило"].unique())
+    rules = st.multiselect("Правила", all_rules, default=all_rules)
+    events = dashboard_data.incidents(db, start, end)
+    events = events[events["Правило"].isin(rules)]
+    shown = log_table[log_table["Правило"].isin(rules)]
+
+    left, right = st.columns(2)
+    left.metric("Инцидентов", len(events))
+    right.metric("Дней со срабатыванием", len(shown))
+
+    st.subheader("Инциденты")
+    st.dataframe(events, hide_index=True)
+    st.subheader("Все дни со срабатыванием")
+    st.dataframe(shown, hide_index=True)

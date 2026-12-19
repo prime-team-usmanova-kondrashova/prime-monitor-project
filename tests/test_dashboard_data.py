@@ -1,6 +1,6 @@
 """Данные для дашборда: на временном хранилище, без Streamlit и без базы."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from prime import dashboard_data, storage
 
@@ -139,3 +139,59 @@ def test_corridor_separates_drop_and_rise(tmp_path):
     assert band.loc[date(2026, 8, 22), "drop"] and not band.loc[date(2026, 8, 22), "rise"]
     spikes = dashboard_data.corridor(db, date(2026, 8, 17), date(2026, 8, 24), "ended_subscriptions")
     assert spikes.loc[date(2026, 8, 23), "rise"]
+
+
+# --- История аномалий ------------------------------------------------------------
+
+def fired(rule, message):
+    return {"rule": rule, "evaluated": True, "fired": True, "value": 2.0,
+            "baseline": 1.0, "change": 1.0, "message": message, "hint": "Проверить"}
+
+
+def quiet(rule):
+    return {"rule": rule, "evaluated": True, "fired": False}
+
+
+def fill_anomalies(db):
+    # отмены: инцидент 22–23.08, 24.08 спокойно; выручка: один день 24.08
+    days = {"2026-08-21": [quiet("cancellations_spike"), quiet("revenue_deviation")],
+            "2026-08-22": [fired("cancellations_spike", "отмены 22.08"), quiet("revenue_deviation")],
+            "2026-08-23": [fired("cancellations_spike", "отмены 23.08"), quiet("revenue_deviation")],
+            "2026-08-24": [quiet("cancellations_spike"), fired("revenue_deviation", "выручка 24.08")]}
+    for day, results in days.items():
+        report_date = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+        storage.save_day(db, {"report_date": report_date, "day": day}, anomalies=results)
+
+
+def test_anomaly_log_marks_new_and_continued(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_anomalies(db)
+    log = dashboard_data.anomaly_log(db, date(2026, 8, 22), date(2026, 8, 25))
+    assert list(log["День"]) == [date(2026, 8, 24), date(2026, 8, 23), date(2026, 8, 22)]
+    status = dict(zip(log["Что произошло"], log["Статус"]))
+    assert status == {"выручка 24.08": "Новый инцидент", "отмены 23.08": "Продолжается",
+                      "отмены 22.08": "Новый инцидент"}
+
+
+def test_incidents_group_consecutive_days(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_anomalies(db)
+    events = dashboard_data.incidents(db, date(2026, 8, 22), date(2026, 8, 25))
+    cancels = events[events["Правило"] == "Всплеск отмен подписок"].iloc[0]
+    assert (cancels["Начало"], cancels["Конец"], cancels["Дней"]) == (
+        date(2026, 8, 22), date(2026, 8, 23), 2)
+    assert len(events) == 2
+
+
+def test_incident_started_before_period(tmp_path):
+    db = tmp_path / "prime.sqlite"
+    fill_anomalies(db)
+    # период отчётов с 24.08 — день событий 23.08, инцидент начался 22.08
+    log = dashboard_data.anomaly_log(db, date(2026, 8, 24), date(2026, 8, 24))
+    assert list(log["Статус"]) == ["Продолжается"]
+    events = dashboard_data.incidents(db, date(2026, 8, 24), date(2026, 8, 24))
+    assert events.loc[0, "Тревога"] == "начался до периода"
+
+
+def test_anomaly_log_empty(tmp_path):
+    assert dashboard_data.anomaly_log(tmp_path / "нет.sqlite", date(2026, 8, 1), date(2026, 8, 2)).empty
