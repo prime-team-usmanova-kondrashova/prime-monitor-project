@@ -345,8 +345,10 @@ def incidents(path: Path, start: date, end: date) -> pd.DataFrame:
         "Начало": grouped["begin"],
         "Конец": grouped["finish"],
         "Дней": grouped["days"],
-        "Тревога": grouped["started_here"].map({True: "отправлена в начале",
-                                                False: "начался до периода"}),
+        "Начало инцидента": grouped["started_here"].map({
+            True: "В выбранном периоде",
+            False: "До выбранного периода",
+        }),
     }).reset_index(drop=True)
 
 
