@@ -122,6 +122,37 @@ def check_subscription_dates(subscriptions: pd.DataFrame) -> dict:
         else f"Подписок, закончившихся раньше начала: {bad}")
 
 
+# --- Полнота двух недель для сравнения неделя к неделе ---------------------------
+
+WEEKLY_DAYS = 14   # текущая и предыдущая неделя: столько дней берёт compare_weeks
+
+
+def check_weekly_completeness(daily_counts: pd.DataFrame, day: date,
+                              days: int = WEEKLY_DAYS) -> dict:
+    """За каждый из последних days дней (по day включительно) есть платежи.
+
+    daily_counts — таблица day, payments (data.daily_payment_counts).
+    Если хотя бы одного дня нет, выручка недели занижена и сравнение
+    неделя к неделе покажет падение, которого не было.
+    """
+    present = {d for d, n in zip(daily_counts["day"], daily_counts["payments"]) if n > 0}
+    window = [day - timedelta(days=k) for k in range(days - 1, -1, -1)]
+    missing = [d for d in window if d not in present]
+    if not missing:
+        return _result("weekly_completeness", True, 0, "0",
+                       f"Данные за {days} дней ({window[0]}..{day}) полные")
+    shown = ", ".join(str(d) for d in missing[:5]) + (" и др." if len(missing) > 5 else "")
+    return _result("weekly_completeness", False, len(missing), "0",
+                   f"Нет данных за {len(missing)} дн. из {days}: {shown}. "
+                   "Сравнение неделя к неделе недостоверно")
+
+
+def weekly_quality_ok(daily_counts: pd.DataFrame, day: date,
+                      days: int = WEEKLY_DAYS) -> bool:
+    """Можно ли доверять сравнению неделя к неделе и факторному анализу."""
+    return check_weekly_completeness(daily_counts, day, days)["ok"]
+    
+
 # --- Все проверки --------------------------------------------------------------
 
 def run_checks(payments: pd.DataFrame, subscriptions: pd.DataFrame, day: date,
