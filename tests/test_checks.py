@@ -108,3 +108,34 @@ def test_thresholds_come_from_env(monkeypatch):
     monkeypatch.setenv("PRIME_MAX_FAILED_SHARE", "0.05")
     assert config.load_settings().max_failed_share == 0.05
     assert not checks.all_passed(checks.run_checks(pays, subs, DAY))
+
+
+# --- Полнота двух недель ----------------------------------------------------------
+
+def daily(days_back, skip=(), zero=()):
+    """Число платежей по дням: DAY и days_back дней до него, кроме skip."""
+    rows = [(DAY - timedelta(days=k), 0 if k in zero else 5000)
+            for k in range(days_back + 1) if k not in skip]
+    return pd.DataFrame(rows, columns=["day", "payments"])
+
+
+def test_weekly_completeness_full():
+    result = checks.check_weekly_completeness(daily(28), DAY)
+    assert result["ok"] and result["value"] == 0
+    assert checks.weekly_quality_ok(daily(28), DAY)
+
+
+def test_weekly_completeness_missing_days():
+    # как 14–15.04.2026: двух дней внутри двух недель нет
+    result = checks.check_weekly_completeness(daily(28, skip=(8, 9)), DAY)
+    assert not result["ok"] and result["value"] == 2
+    assert str(DAY - timedelta(days=9)) in result["message"]
+
+
+def test_weekly_completeness_zero_day_is_missing():
+    assert not checks.weekly_quality_ok(daily(28, zero=(3,)), DAY)
+
+
+def test_weekly_completeness_ignores_older_gaps():
+    # пропуск 20 дней назад в две недели не входит
+    assert checks.weekly_quality_ok(daily(28, skip=(20,)), DAY)
